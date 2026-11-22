@@ -76,6 +76,19 @@ function queue() {
   const {total} = counts();
   const pending = records.filter(row => row.status === 'Pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
+    <details class="panel help">
+      <summary>How to use this prototype</summary>
+      <div class="help-content">
+        <ol>
+          <li>Search or filter the queue and select <strong>Review</strong> on any application.</li>
+          <li>Check the vendor’s submission and booth request, then select <strong>Continue to category</strong>.</li>
+          <li>Confirm or change the simulated AI category. Use <strong>Simulate AI unavailable</strong> to try manual review.</li>
+          <li>Select <strong>Check capacity</strong>, choose a decision, and select <strong>Save decision</strong>. Return to the queue to see the updated status.</li>
+        </ol>
+        <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning and available decisions.</p>
+        <p>Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
+      </div>
+    </details>
     <section class="metrics" aria-label="Market overview">
       <article><span>Applications</span><strong>${records.length}</strong><small>${pending} pending review</small></article>
       <article><span>Booths reserved</span><strong>${total}<small> / ${marketLimit}</small></strong><progress aria-label="Booths reserved" value="${total}" max="${marketLimit}"></progress></article>
