@@ -29,10 +29,14 @@ function readRecords() {
 }
 let records = readRecords();
 let record;
-let category;
+let category = '';
+let decision = '';
 let manual = false;
 let storageFailed = false;
 const app = document.querySelector('#app');
+const filters = {query: '', status: ''};
+const statuses = ['Pending', 'Accepted', 'Waitlisted', 'Rejected'];
+const marketLimit = limits.reduce((sum, value) => sum + value, 0);
 
 function counts(exclude) {
   const values = [...baseline];
@@ -42,92 +46,196 @@ function counts(exclude) {
   return {values, total: values.reduce((sum, value) => sum + value, 0)};
 }
 
-function render(title, body) {
-  app.innerHTML = `<h1 tabindex="-1">${title}</h1><p class="context">${date}</p>${body}`;
+const escape = value => String(value).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[c]);
+const plural = n => n === 1 ? 'booth' : 'booths';
+const statusLabel = status => status === 'Pending' ? 'Pending review' : status;
+const badge = status => `<span class="badge ${status.toLowerCase()}">${statusLabel(status)}</span>`;
+const button = (label, action, type = 'secondary', attrs = '') =>
+  `<button type="button" class="${type}" data-action="${action}" ${attrs}>${label}</button>`;
+const actions = (...items) => `<div class="actions">${items.join('')}</div>`;
+const panel = (title, content) => `<section class="panel"><h2>${title}</h2>${content}</section>`;
+const notice = (title, text, type = 'note') =>
+  `<div class="notice ${type}"><strong>${title}</strong><p>${text}</p></div>`;
+
+function render(title, description, body, step = -1) {
+  const name = step >= 0 ? `${record.id} · ${record.name}` : 'Vendor operations';
+  const steps = ['Application', 'Category', 'Decision', 'Confirmation'];
+  app.innerHTML = `<div class="page-heading">
+    <div class="heading-copy"><p class="eyebrow">${name}</p><h1 tabindex="-1">${title}</h1><p>${description}</p></div>
+    ${step >= 0 ? button('← Review queue', 'queue', 'quiet') : ''}
+  </div>
+  ${step >= 0 ? `<nav aria-label="Review progress"><ol class="steps">${steps.map((label, i) =>
+    `<li${i === step ? ' aria-current="step"' : ''} class="${i < step ? 'complete' : ''}"><span>${i < step ? '✓' : i + 1}</span>${label}</li>`).join('')}</ol></nav>` : ''}
+  ${body}`;
   app.querySelector('h1').focus();
 }
-const card = (title, content, warning = false) => `<section class="card${warning ? ' warning' : ''}"><h2>${title}</h2><p>${content}</p></section>`;
-const button = (label, action, secondary = false) => `<button type="button" data-action="${action}"${secondary ? ' class="secondary"' : ''}>${label}</button>`;
-const actions = (...buttons) => `<div class="actions">${buttons.join('')}</div>`;
-const statusText = row => row.status === 'Accepted' ? 'Accepted · Awaiting payment' : row.status;
 
 function queue() {
   const {total} = counts();
-  render('Review queue', card('Booth capacity', `${total} of 32 booths reserved · ${32-total} available`) +
-    records.map(row => `<section class="card row"><div><h2>${row.name} · ${row.id}</h2>
-      <p>${row.category || 'Category pending review'} · ${row.booths} booth(s) · ${statusText(row)}</p>
-      </div>${button('Review application', row.id).replace('type="button"', `type="button" aria-label="Review ${row.name}"`)}</section>`).join(''));
+  const pending = records.filter(row => row.status === 'Pending').length;
+  render('Review queue', 'Review applications and manage allocations for this market date.', `
+    <section class="metrics" aria-label="Market overview">
+      <article><span>Applications</span><strong>${records.length}</strong><small>${pending} pending review</small></article>
+      <article><span>Booths reserved</span><strong>${total}<small> / ${marketLimit}</small></strong><progress aria-label="Booths reserved" value="${total}" max="${marketLimit}"></progress></article>
+      <article><span>Booths available</span><strong>${marketLimit-total}</strong><small>Across all categories</small></article>
+    </section>
+    <section class="panel queue-panel">
+      <h2>Vendor applications</h2>
+      <div class="filters">
+        <label>Search applications<input id="search" type="search" value="${escape(filters.query)}" placeholder="Vendor, application ID or category"></label>
+        <label>Status<select id="status-filter"><option value="">All statuses</option>${statuses.map(status =>
+          `<option value="${status}"${filters.status === status ? ' selected' : ''}>${statusLabel(status)}</option>`).join('')}</select></label>
+      </div>
+      <p class="result-count" id="result-count" role="status"></p><div id="results"></div>
+    </section>`);
+  showResults();
 }
+
+function showResults() {
+  const query = filters.query.trim().toLowerCase();
+  const matches = records.filter(row => (!filters.status || row.status === filters.status) &&
+    [row.name, row.id, row.category, row.suggested, row.description].some(value => value.toLowerCase().includes(query)));
+  app.querySelector('#result-count').textContent = `${matches.length} of ${records.length} applications`;
+  app.querySelector('#results').innerHTML = matches.length ? `<ul class="applications">${matches.map(row => `
+    <li>
+      <div class="vendor"><strong>${row.name}</strong><span>${row.id} · ${row.category || 'Category pending review'}</span></div>
+      <div class="allocation"><span>${row.booths} ${plural(row.booths)} requested</span>${badge(row.status)}</div>
+      ${button('Review <span aria-hidden="true">→</span>', row.id, 'secondary', `aria-label="Review ${row.name}"`)}
+    </li>`).join('')}</ul>` : notice('No matching applications', 'Try a different search or status.') + button('Clear filters', 'clear');
+}
+
 function details() {
-  render('Application details', card(record.name + ' · ' + record.id, record.description) +
-    card('Booth requirements', `${record.booths} booth(s) · ${record.needs}`) +
-    card('Current decision', statusText(record)) +
-    actions(button('Review category', 'category'), button('Back to queue', 'queue', true)));
+  render('Application details', 'Check the original submission before reviewing a category.', `
+    <div class="split">
+      ${panel('Vendor submission', `<p class="lead">${record.description}</p><dl class="facts">
+        <div><dt>Source</dt><dd>Jotform · sample import</dd></div><div><dt>Application ID</dt><dd>${record.id}</dd></div></dl>`)}
+      ${panel('Booth request', `<dl class="facts"><div><dt>Requested</dt><dd>${record.booths} ${plural(record.booths)}</dd></div>
+        <div><dt>Requirements</dt><dd>${record.needs}</dd></div><div><dt>Decision</dt><dd>${badge(record.status)}</dd></div></dl>`)}
+    </div>${actions(button('Continue to category →', 'category', 'primary'))}`, 0);
 }
+
 function review() {
-  render(manual ? 'Manual category review' : 'Category review',
-    card('Original application', record.description) +
-    (manual ? card('AI unavailable', 'Use the original application to select a category.', true) :
-      card('Simulated AI suggestion · ' + record.suggested,
-        record.id === 'CC-104' ? 'The suggestion emphasizes the planters. The application also lists ceramic tableware.' : 'Compare the suggested category with the original product description.')) +
-    `<section class="card"><label for="category-input">Reviewed category</label><select id="category-input">
-    <option value="">Choose a category</option>${categories.map(value =>
-      `<option${value === (category || record.category || (manual ? '' : record.suggested)) ? ' selected' : ''}>${value}</option>`).join('')}
-    </select><p id="validation" role="alert"></p></section>` +
-    actions(button('Check capacity', 'capacity'), button(manual ? 'Show AI suggestion' : 'Simulate AI unavailable', 'manual', true), button('Back', 'details', true)));
+  const selected = category || record.category || (manual ? '' : record.suggested);
+  render('Review category', 'Compare the submission with the suggestion and choose the category to use for capacity.', `
+    <div class="split">${panel('Original submission', `<p class="lead">${record.description}</p>`)}
+      ${manual ? notice('AI unavailable', 'Choose a category using the original application.', 'warning') :
+        panel('Simulated AI suggestion', `<span class="tag">${record.suggested}</span><p>${record.id === 'CC-104'
+          ? 'The suggestion emphasizes the planters. The submission also lists ceramic tableware.'
+          : 'Check that the proposed category describes the products in the submission.'}</p>`)}
+    </div>
+    ${panel('Organizer’s reviewed category', `<label for="category-input">Product category</label>
+      <select id="category-input" aria-describedby="category-error"><option value="">Choose a category</option>
+      ${categories.map(value => `<option${value === selected ? ' selected' : ''}>${value}</option>`).join('')}</select>
+      <p id="category-error" class="error" role="alert"></p>`)}
+    ${actions(button('Check capacity →', 'capacity', 'primary'), button('← Back', 'details'),
+      button(manual ? 'Restore AI suggestion' : 'Simulate AI unavailable', 'manual', 'quiet'))}`, 1);
 }
-function capacity() {
+
+function availability() {
   const {values, total} = counts(record);
   const index = categories.indexOf(category);
-  const remaining = limits[index] - values[index];
-  const full = remaining < record.booths || 32-total < record.booths;
-  render('Capacity and selection', card(record.name + ' · ' + category, `${record.booths} booth(s) requested`) +
-    card(category + ' capacity', `${values[index]} of ${limits[index]} reserved · ${remaining} available`) +
-    card('Overall market capacity', `${total} of 32 reserved · ${32-total} available`) +
-    (full ? card('Insufficient booth capacity', 'Review the category, waitlist, or reject this application.', true) :
-      card('If accepted', `${values[index]+record.booths} of ${limits[index]} category booths and ${total+record.booths} of 32 market booths will be reserved.`)) +
-    actions(...(full ? [] : [button('Save acceptance', 'Accepted')]), button('Save waitlist', 'Waitlisted', !full),
-      button('Save rejection', 'Rejected', true), button('Back to review', 'category', true)));
+  const used = values[index];
+  const limit = limits[index];
+  return {used, limit, total, full: limit-used < record.booths || marketLimit-total < record.booths};
 }
-function save(status) {
+function capacity() {
+  const {used, limit, total, full} = availability();
+  const options = full ? ['Waitlisted', 'Rejected'] : ['Accepted', 'Waitlisted', 'Rejected'];
+  const optionText = {Accepted: ['Accept', 'Reserve the requested booth space.'], Waitlisted: ['Waitlist', 'Keep the application eligible. No booth reserved.'], Rejected: ['Reject', 'Close the application. No booth reserved.']};
+  render('Capacity and decision', `${category} · ${record.booths} ${plural(record.booths)} requested`, `
+    <div class="split">
+      ${panel(category, `<strong class="capacity-value">${limit-used} available</strong><progress aria-label="${category} booths reserved" value="${used}" max="${limit}"></progress><p>${used} of ${limit} reserved</p>`)}
+      ${panel('Overall market', `<strong class="capacity-value">${marketLimit-total} available</strong><progress aria-label="Total booths reserved" value="${total}" max="${marketLimit}"></progress><p>${total} of ${marketLimit} reserved</p>`)}
+    </div>
+    ${full ? notice('Acceptance unavailable', 'The requested booth count exceeds available space. Check the category or choose another decision.', 'warning') :
+      notice('If accepted', `${used+record.booths} of ${limit} category booths and ${total+record.booths} of ${marketLimit} market booths will be reserved.`)}
+    ${record.status === 'Accepted' ? notice('Existing allocation', 'This application’s current reservation is excluded from the capacity above so it is counted once if you accept it again.') : ''}
+    <fieldset class="panel decision"><legend>Selection decision</legend>
+    ${options.map(value => `<label><input type="radio" name="decision" value="${value}"${decision === value ? ' checked' : ''}><span><strong>${optionText[value][0]}</strong><small>${optionText[value][1]}</small></span></label>`).join('')}
+    <p class="error" id="decision-error" role="alert"></p></fieldset>
+    ${actions(button('Save decision', 'save', 'primary'), button('← Back to category', 'category'))}`, 2);
+}
+
+function save() {
+  const option = app.querySelector('input[name=decision]:checked');
+  if (!option) {
+    app.querySelector('#decision-error').textContent = 'Choose a decision before saving.';
+    app.querySelector('input[name=decision]').focus();
+    return;
+  }
+  decision = option.value;
+  if (decision === 'Accepted' && availability().full) return;
   record.category = category;
-  record.status = status;
+  record.status = decision;
   try { localStorage.setItem(key, JSON.stringify(records)); } catch { storageFailed = true; }
-  render('Decision saved', card(record.name + ' · ' + statusText(record),
-    `${category} · ${status === 'Accepted' ? record.booths + ' booth(s) reserved' : 'No booths reserved'}`) +
-    card('Updated market capacity', `${counts().total} of 32 booths reserved`) +
-    (storageFailed ? card('Session only', 'This browser could not store the decision after a reload.', true) : '') +
-    actions(button('Back to updated queue', 'queue')));
+  render('Decision saved', 'The review queue now reflects this decision.', `
+    ${notice(record.name + ' · ' + decision,
+      decision === 'Accepted' ? `${record.booths} ${plural(record.booths)} reserved · Awaiting payment` : 'No booths reserved.', 'success')}
+    ${panel('Updated market capacity', `<p>${counts().total} of ${marketLimit} booths reserved</p>`)}
+    ${storageFailed ? notice('Session only', 'This browser could not store the decision after a reload.', 'warning') : ''}
+    ${actions(button('Back to review queue →', 'queue', 'primary'))}`, 3);
 }
+
+app.addEventListener('input', event => {
+  if (event.target.id === 'search') {
+    filters.query = event.target.value;
+    showResults();
+  }
+});
+app.addEventListener('change', event => {
+  if (event.target.id === 'status-filter') {
+    filters.status = event.target.value;
+    showResults();
+  }
+  if (event.target.name === 'decision') {
+    decision = event.target.value;
+    app.querySelector('#decision-error').textContent = '';
+  }
+  if (event.target.id === 'category-input') app.querySelector('#category-error').textContent = '';
+});
 app.addEventListener('click', event => {
   const action = event.target.closest('button')?.dataset.action;
   const selected = records.find(row => row.id === action);
   if (selected) {
     record = selected;
     category = '';
+    decision = '';
     manual = false;
     details();
   } else if (action === 'queue') queue();
-  else if (action === 'details') details();
+  else if (action === 'clear') {
+    filters.query = '';
+    filters.status = '';
+    queue();
+  } else if (action === 'details') details();
   else if (action === 'category') review();
   else if (action === 'manual') {
     category = '';
     manual = !manual;
     review();
   } else if (action === 'capacity') {
-    const input = app.querySelector('select');
-    category = input.value;
-    if (categories.includes(category)) capacity();
-    else {
-      app.querySelector('#validation').textContent = 'Choose a product category to continue.';
+    const input = app.querySelector('#category-input');
+    if (!categories.includes(input.value)) {
+      app.querySelector('#category-error').textContent = 'Choose a product category to continue.';
       input.focus();
+      return;
     }
-  } else if (['Accepted', 'Waitlisted', 'Rejected'].includes(action)) save(action);
+    if (category !== input.value) decision = '';
+    category = input.value;
+    capacity();
+  } else if (action === 'save') save();
 });
-document.querySelector('#reset').addEventListener('click', () => {
+
+const resetDialog = document.querySelector('#reset-dialog');
+document.querySelector('#reset').addEventListener('click', () => resetDialog.showModal());
+document.querySelector('#confirm-reset').addEventListener('click', () => {
   records = fresh();
+  Object.assign(filters, {query: '', status: ''});
   storageFailed = false;
   try { localStorage.removeItem(key); } catch {}
+  resetDialog.close();
   queue();
 });
 queue();
