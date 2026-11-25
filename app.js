@@ -2,6 +2,7 @@
 
 const categories = ['Ceramics', 'Home Décor', 'Apparel', 'Jewellery', 'Paper Goods'];
 const limits = [6, 6, 7, 6, 7];
+const marketLimit = 32;
 const baseline = [5, 6, 4, 5, 7];
 const date = 'Lonsdale Quay Holiday Market · Saturday, December 12, 2026';
 const seed = [
@@ -36,7 +37,6 @@ let storageFailed = false;
 const app = document.querySelector('#app');
 const filters = {query: '', status: ''};
 const statuses = ['Pending', 'Accepted', 'Waitlisted', 'Rejected'];
-const marketLimit = limits.reduce((sum, value) => sum + value, 0);
 
 function counts(exclude) {
   const values = [...baseline];
@@ -73,7 +73,7 @@ function render(title, description, body, step = -1) {
 }
 
 function queue() {
-  const {total} = counts();
+  const {total, values} = counts();
   const pending = records.filter(row => row.status === 'Pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
     <details class="panel help">
@@ -102,7 +102,13 @@ function queue() {
           `<option value="${status}"${filters.status === status ? ' selected' : ''}>${statusLabel(status)}</option>`).join('')}</select></label>
       </div>
       <p class="result-count" id="result-count" role="status"></p><div id="results"></div>
-    </section>`);
+    </section>
+    <details class="panel help category-capacity">
+      <summary>Booth capacity by category</summary>
+      <div class="help-content"><ul>${categories.map((name, i) =>
+        `<li><strong>${name}</strong><span>${values[i]} of ${limits[i]} reserved</span><b>${limits[i] - values[i]} available</b></li>`).join('')}
+      </ul></div>
+    </details>`);
   showResults();
 }
 
@@ -114,7 +120,8 @@ function showResults() {
   app.querySelector('#results').innerHTML = matches.length ? `<ul class="applications">${matches.map(row => `
     <li>
       <div class="vendor"><strong>${row.name}</strong><span>${row.id} · ${row.category || 'Category pending review'}</span></div>
-      <div class="allocation"><span>${row.booths} ${plural(row.booths)} requested</span>${badge(row.status)}</div>
+      <div class="allocation"><span>${row.booths} ${plural(row.booths)} requested</span>${badge(row.status)}
+      ${row.status === 'Accepted' ? '<small>Awaiting payment</small>' : ''}</div>
       ${button('Review <span aria-hidden="true">→</span>', row.id, 'secondary', `aria-label="Review ${row.name}"`)}
     </li>`).join('')}</ul>` : notice('No matching applications', 'Try a different search or status.') + button('Clear filters', 'clear');
 }
@@ -206,7 +213,11 @@ app.addEventListener('change', event => {
     decision = event.target.value;
     app.querySelector('#decision-error').textContent = '';
   }
-  if (event.target.id === 'category-input') app.querySelector('#category-error').textContent = '';
+  if (event.target.id === 'category-input') {
+    if (category !== event.target.value) decision = '';
+    category = event.target.value;
+    app.querySelector('#category-error').textContent = '';
+  }
 });
 app.addEventListener('click', event => {
   const action = event.target.closest('button')?.dataset.action;
