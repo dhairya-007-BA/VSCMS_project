@@ -262,3 +262,36 @@ main { padding-block: 34px 28px; }
   .booking-checks { grid-template-columns: minmax(0, 1fr); }
   .queue-panel .row-actions button { max-width: 8.5rem; white-space: normal; }
 }
+
+/* Brand navigation */
+.site-header {
+  background: linear-gradient(112deg, #d8f6ff, #ebe2ff 74%, #fff4da);
+  border-bottom-color: #d7c9ec;
+}
+.brand {
+  gap: 12px;
+  padding: 5px 10px 5px 5px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.brand:hover {
+  background: #ffffffb8;
+  border-color: #b9a8d4;
+  color: var(--purple);
+}
+.brand img { flex-shrink: 0; }
+.brand-home {
+  padding-left: 12px;
+  border-left: 1px solid #9887b8;
+  color: var(--purple);
+  font-size: .78rem;
+  font-weight: 750;
+}
+.brand:hover .brand-home { text-decoration: underline; text-underline-offset: 3px; }
+.page-heading { box-shadow: 0 8px 24px #39245b0b; }
+@media (max-width: 680px) {
+  .brand { gap: 8px; padding-right: 5px; }
+  .brand-home { display: none; }
+}
