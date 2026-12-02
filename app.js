@@ -1,7 +1,9 @@
 'use strict';
 
 const categories = ['Ceramics', 'Home Décor', 'Apparel', 'Jewellery', 'Paper Goods'];
-const limits = [6, 6, 7, 6, 7];
+const limits = [6, 6, null, 6, 7];
+const demoActor = "Demo admin";
+const boothFeeCents = 5000;
 const marketLimit = 32;
 const baseline = [5, 6, 4, 5, 7];
 const date = 'Lonsdale Quay Holiday Market · Saturday, December 12, 2026';
@@ -15,7 +17,7 @@ const seed = [
 ];
 const key = 'vscms-prototype-v1';
 const fresh = () => seed.map(([id, name, description, booths, needs, suggested, category, status]) =>
-  ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false}));
+  ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false, release: '', decisions: [], evidence: null}));
 function readRecords() {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -23,7 +25,18 @@ function readRecords() {
       row?.id === seed[i][0] && (row.category === '' || categories.includes(row.category)) &&
       ['Pending', 'Accepted', 'Waitlisted', 'Rejected'].includes(row.status) &&
       (row.status !== 'Accepted' || categories.includes(row.category)))) {
-      return fresh().map((row, i) => ({...row, category: saved[i].category, status: saved[i].status, payment: saved[i].status === 'Accepted' && ['verified', 'exempt'].includes(saved[i].payment) ? saved[i].payment : 'pending', participating: saved[i].status === 'Accepted' && saved[i].participating === true, notified: saved[i].notified === true}));
+      return fresh().map((row, i) => {
+        const item = saved[i];
+        const evidence = item.evidence && typeof item.evidence.actor === 'string' ? item.evidence : null;
+        const accepted = item.status === 'Accepted';
+        return {...row, category: item.category, status: item.status, evidence,
+          payment: accepted && evidence && ['verified', 'exempt'].includes(item.payment) ? item.payment : 'pending',
+          participating: accepted && item.participating === true,
+          release: accepted && ['Withdrawn', 'Cancelled'].includes(item.release) ? item.release : '',
+          notified: item.notified === true,
+          decisions: Array.isArray(item.decisions) ? item.decisions.filter(entry =>
+            entry && typeof entry.actor === 'string' && typeof entry.at === 'string') : []};
+      });
     }
   } catch {}
   return fresh();
@@ -33,22 +46,36 @@ let record;
 let category = '';
 let decision = '';
 let manual = false;
-let storageFailed = false;
+
 const app = document.querySelector('#app');
 const filters = {query: '', status: ''};
-const statuses = ['Pending', 'Accepted', 'Waitlisted', 'Rejected'];
+const statuses = ['Pending', 'Accepted', 'Waitlisted', 'Rejected', 'Withdrawn', 'Cancelled'];
+const active = row => row.status === 'Accepted' && !row.release;
+const displayStatus = row => row.release || row.status;
+const money = cents => new Intl.NumberFormat('en-CA', {style: 'currency', currency: 'CAD'}).format(cents / 100);
+const timeLabel = value => new Date(value).toLocaleString('en-CA', {timeZone: 'America/Vancouver', timeZoneName: 'short'});
 
 function counts(exclude) {
   const values = [...baseline];
   for (const row of records) {
-    if (row !== exclude && row.status === 'Accepted') values[categories.indexOf(row.category)] += row.booths;
+    if (row !== exclude && active(row)) values[categories.indexOf(row.category)] += row.booths;
   }
   return {values, total: values.reduce((sum, value) => sum + value, 0)};
 }
 
-const confirmed = row => row.status === 'Accepted' && row.payment !== 'pending' && row.participating;
+const confirmed = row => active(row) && row.payment !== 'pending' && row.participating;
 const stage = row => confirmed(row) ? 'Confirmed' : row.payment === 'pending' ? 'Awaiting payment' : 'Awaiting participation';
-function saveRecords() { try { localStorage.setItem(key, JSON.stringify(records)); storageFailed = false; } catch { storageFailed = true; } }
+function commitRecord(update) {
+  const next = records.map(row => row === record ? update : row);
+  try {
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    return false;
+  }
+  records = next;
+  record = update;
+  return true;
+}
 const escape = value => String(value).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[c]);
@@ -83,7 +110,7 @@ function render(title, description, body, step = -1) {
 function queue() {
   const {total, values} = counts();
   const pending = records.filter(row => row.status === 'Pending').length;
-  const accepted = records.filter(row => row.status === 'Accepted');
+  const accepted = records.filter(active);
   const awaiting = accepted.filter(row => row.payment === 'pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
     <div class="queue-nav">${actions(button('View confirmed roster', 'roster', 'primary'), button('How to use', 'guide', 'secondary'))}</div>
@@ -120,12 +147,14 @@ function queue() {
     <section class="panel category-capacity" aria-labelledby="capacity-title">
       <h2 id="capacity-title">Capacity by category</h2>
       <ul>${categories.map((name, i) => {
-        const remaining = limits[i] - values[i];
+        const limit = limits[i];
+        const remaining = limit === null ? marketLimit - total : limit - values[i];
         const tracked = accepted.filter(row => row.category === name);
         return `<li>
-          <div class="capacity-heading"><strong>${name}</strong><span class="capacity-label${remaining ? '' : ' full'}">${remaining ? remaining + ' open' : 'Full'}</span></div>
-          <progress aria-label="${name} booths reserved" value="${values[i]}" max="${limits[i]}"></progress>
-          <span>${values[i]} of ${limits[i]} reserved</span>
+          <div class="capacity-heading"><strong>${name}</strong><span class="capacity-label${remaining ? '' : ' full'}">${limit === null ? 'No category cap' : remaining ? remaining + ' open' : 'Full'}</span></div>
+          ${limit === null ? `<span>${values[i]} reserved · ${remaining} open across the market</span>` :
+            `<progress aria-label="${name} booths reserved" value="${values[i]}" max="${limit}"></progress>
+            <span>${values[i]} of ${limit} reserved</span>`}
           <small>${tracked.filter(confirmed).length} confirmed · ${tracked.filter(row => row.payment === 'pending').length} awaiting payment</small>
         </li>`;
       }).join('')}</ul>
@@ -136,14 +165,14 @@ function queue() {
 
 function showResults() {
   const query = filters.query.trim().toLowerCase();
-  const matches = records.filter(row => (!filters.status || row.status === filters.status) &&
+  const matches = records.filter(row => (!filters.status || displayStatus(row) === filters.status) &&
     [row.name, row.id, row.category, row.suggested, row.description].some(value => value.toLowerCase().includes(query)));
   app.querySelector('#result-count').textContent = `${matches.length} of ${records.length} applications`;
   app.querySelector('#results').innerHTML = matches.length ? `<ul class="applications">${matches.map(row => `
     <li>
       <div class="vendor"><strong>${row.name}</strong><span>${row.id} · ${row.category || 'Category pending review'}</span></div>
-      <div class="allocation"><span>${row.booths} ${plural(row.booths)} ${row.status === 'Accepted' ? 'reserved' : 'requested'}</span>${badge(row.status)}
-      ${row.status === 'Accepted' ? `<small>${stage(row)}</small>` : row.status !== 'Pending' ? `<small>${row.notified ? 'Vendor notified' : 'Notification due'}</small>` : ''}</div>
+      <div class="allocation"><span>${row.booths} ${plural(row.booths)} ${active(row) ? 'reserved' : 'requested'}</span>${badge(displayStatus(row))}
+      ${active(row) ? `<small>${stage(row)}</small>` : row.release ? '<small>Booth released</small>' : row.status !== 'Pending' ? `<small>${row.notified ? 'Vendor notified' : 'Notification due'}</small>` : ''}</div>
       <div class="row-actions">${row.status === 'Pending' ? button('Review →', row.id, 'secondary', `aria-label="Review ${row.name}"`) : followUp(row)}</div>
     </li>`).join('')}</ul>` : notice('No matching applications', 'Try a different search or status.') + button('Clear filters', 'clear');
 }
@@ -152,9 +181,9 @@ function details() {
   render('Application details', 'Check the original submission before reviewing a category.', `
     <div class="split">
       ${panel('Vendor submission', `<p class="lead">${record.description}</p><dl class="facts">
-        <div><dt>Source</dt><dd>Jotform · sample import</dd></div><div><dt>Application ID</dt><dd>${record.id}</dd></div></dl>`)}
+        <div><dt>Source</dt><dd>Jotform · sample import</dd></div><div><dt>Application ID</dt><dd>${record.id}</dd></div></dl><p class="result-count">Proposed intake: Administrative Staff import a Jotform export. The submission ID prevents duplicate applications.</p>`)}
       ${panel('Booth request', `<dl class="facts"><div><dt>Requested</dt><dd>${record.booths} ${plural(record.booths)}</dd></div>
-        <div><dt>Requirements</dt><dd>${record.needs}</dd></div><div><dt>Decision</dt><dd>${badge(record.status)}</dd></div></dl>`)}
+        <div><dt>Requirements</dt><dd>${record.needs}</dd></div><div><dt>Decision</dt><dd>${badge(displayStatus(record))}</dd></div></dl>`)}
     </div>${actions(button('Continue to category →', 'category', 'primary'))}`, 0);
 }
 
@@ -180,7 +209,7 @@ function availability() {
   const index = categories.indexOf(category);
   const used = values[index];
   const limit = limits[index];
-  return {used, limit, total, full: limit-used < record.booths || marketLimit-total < record.booths};
+  return {used, limit, total, full: (limit !== null && limit-used < record.booths) || marketLimit-total < record.booths};
 }
 function capacity() {
   const {used, limit, total, full} = availability();
@@ -188,14 +217,16 @@ function capacity() {
   const optionText = {Accepted: ['Accept', 'Reserve the requested booth space.'], Waitlisted: ['Waitlist', 'Keep the application eligible. No booth reserved.'], Rejected: ['Reject', 'Close the application. No booth reserved.']};
   render('Capacity and decision', `${category} · ${record.booths} ${plural(record.booths)} requested`, `
     <div class="split">
-      ${panel(category, `<strong class="capacity-value">${limit-used} available</strong><progress aria-label="${category} booths reserved" value="${used}" max="${limit}"></progress><p>${used} of ${limit} reserved</p>`)}
+      ${panel(category, limit === null ? `<strong class="capacity-value">No category cap</strong><p>${used} reserved. The overall market limit applies.</p>` : `<strong class="capacity-value">${limit-used} available</strong><progress aria-label="${category} booths reserved" value="${used}" max="${limit}"></progress><p>${used} of ${limit} reserved</p>`)}
       ${panel('Overall market', `<strong class="capacity-value">${marketLimit-total} available</strong><progress aria-label="Total booths reserved" value="${total}" max="${marketLimit}"></progress><p>${total} of ${marketLimit} reserved</p>`)}
     </div>
     ${full ? notice('Acceptance unavailable', 'The requested booth count exceeds available space. Check the category or choose another decision.', 'warning') :
-      notice('If accepted', `${used+record.booths} of ${limit} category booths and ${total+record.booths} of ${marketLimit} market booths will be reserved.`)}
-    ${record.status === 'Accepted' ? notice('Existing allocation', 'This application’s current reservation is excluded from the capacity above so it is counted once if you accept it again.') : ''}
+      notice('If accepted', `${limit === null ? "" : `${used+record.booths} of ${limit} category booths and `}${total+record.booths} of ${marketLimit} market booths will be reserved.`)}
+    ${active(record) ? notice('Existing allocation', 'This application’s current reservation is excluded from the capacity above so it is counted once if you accept it again.') : ''}
     <fieldset class="panel decision"><legend>Selection decision</legend>
     ${options.map(value => `<label><input type="radio" name="decision" value="${value}"${decision === value ? ' checked' : ''}><span><strong>${optionText[value][0]}</strong><small>${optionText[value][1]}</small></span></label>`).join('')}
+    ${record.status !== 'Pending' ? `<p class="result-count">Current saved decision: ${displayStatus(record)}.</p>` : ''}
+    <label class="checkline"><input type="checkbox" id="simulate-save-failure"> Simulate a failed save (demo)</label>
     <p class="error" id="decision-error" role="alert"></p></fieldset>
     ${actions(button('Save decision', 'save', 'primary'), button('← Back to category', 'category'))}`, 2);
 }
@@ -208,17 +239,28 @@ function save() {
     return;
   }
   decision = option.value;
-  if (decision === 'Accepted' && availability().full) return;
-  record.category = category;
-  if (record.status !== decision) record.notified = false;
-  if (decision !== 'Accepted') { record.payment = 'pending'; record.participating = false; }
-  record.status = decision;
-  saveRecords();
+  const error = app.querySelector('#decision-error');
+  if (decision === 'Accepted' && availability().full) {
+    error.textContent = 'The requested booths are no longer available. Recheck capacity or choose another decision.';
+    return;
+  }
+  const keepBooking = active(record) && decision === 'Accepted';
+  const entry = {status: decision, category, actor: demoActor, at: new Date().toISOString()};
+  const update = {...record, category, status: decision, release: '',
+    notified: record.status === decision && !record.release && record.notified,
+    decisions: [...record.decisions, entry],
+    ...(keepBooking ? {} : {payment: 'pending', participating: false, evidence: null})};
+  const simulateFailure = app.querySelector('#simulate-save-failure');
+  if (simulateFailure.checked || !commitRecord(update)) {
+    simulateFailure.checked = false;
+    error.textContent = `Could not save. The prior ${displayStatus(record).toLowerCase()} status and booth count are unchanged. Your selection is still here. Select Save decision to retry.`;
+    return;
+  }
   render('Decision saved', 'The review queue now reflects this decision.', `
     ${notice(record.name + ' · ' + decision,
       decision === 'Accepted' ? `${record.booths} ${plural(record.booths)} reserved · ${stage(record)}` : 'No booths reserved.', 'success')}
     ${panel('Updated market capacity', `<p>${counts().total} of ${marketLimit} booths reserved</p>`)}
-    ${storageFailed ? notice('Session only', 'This browser could not store the decision after a reload.', 'warning') : ''}
+    <p class="result-count">Recorded by ${entry.actor} · ${timeLabel(entry.at)}</p>
     ${actions(followUp(record, 'primary'), button('Back to review queue', 'queue'))}`, 3);
 }
 const paymentOptions = [
@@ -237,36 +279,61 @@ function rosterStatus(payment, participating) {
 function followUpPage(saved = false) {
   const accepted = record.status === 'Accepted';
   render(record.name, `Application ${record.id} · ${accepted ? 'Manage booking' : 'Update notification'}`, `
-    ${saved ? `<p id="booking-saved" class="notice ${storageFailed ? 'warning' : 'success'}" role="status" tabindex="-1">${storageFailed ? 'Updates saved for this session only.' : 'Updates saved.'}</p>` : ''}
+    ${saved ? '<p id="booking-saved" class="notice success" role="status" tabindex="-1">Updates saved.</p>' : ''}
     <div class="booking-layout">
       <form id="vendor-follow-up">
-        ${panel('Decision notice', `<p class="booking-help">Contact the vendor outside this prototype, then record that you’ve shared the decision.</p>
+        ${panel('Decision notice', `<p class="booking-help">Administrative Staff contact the vendor through the existing communication channel, then mark the decision notice as sent.</p>
           <label class="checkline"><input name="notified" type="checkbox"${record.notified ? ' checked' : ''}> Vendor notified</label>`)}
-        ${accepted ? `<div class="booking-checks">
+        ${active(record) ? `<div class="booking-checks">
           ${panel('Payment', `<p class="booking-help">Record the outcome after checking payment externally.</p>
             <label>Payment status<select name="payment">
               ${paymentOptions.map(([value, label]) => `<option value="${value}"${record.payment === value ? ' selected' : ''}>${label}</option>`).join('')}
-            </select></label>`)}
+            </select></label>
+            <p class="result-count">Demo amount due: <strong>${money(record.booths * boothFeeCents)} CAD</strong></p>
+            <div class="payment-fields" id="payment-evidence">
+              <div data-payment="verified">
+                <label>Amount received (CAD)<input name="amount" type="number" min="0" step="0.01" value="${record.payment === 'verified' ? escape(record.evidence.amount / 100) : ''}"></label>
+                <label>External transaction reference<input name="transaction" maxlength="80" value="${escape(record.evidence?.transaction || '')}"></label>
+              </div>
+              <div data-payment="exempt">
+                <label>Exemption reason<input name="reason" maxlength="160" value="${escape(record.evidence?.reason || '')}"></label>
+              </div>
+              <label><span id="payment-actor-label">Staff member</span><input name="payment-actor" maxlength="80" value="${escape(record.evidence?.actor || '')}"></label>
+            </div>`)}
           ${panel('Participation', `<p class="booking-help">Record the vendor’s confirmation for this market date.</p>
-            <label class="checkline"><input name="participating" type="checkbox"${record.participating ? ' checked' : ''}> Participation confirmed</label>`)}
+            <label class="checkline"><input name="participating" type="checkbox"${record.participating ? ' checked' : ''}> Participation confirmed</label>
+            <label for="release-booking">Release booth</label>
+            <select name="release" id="release-booking">
+              <option value="">Keep reservation</option><option>Withdrawn</option><option>Cancelled</option>
+            </select>
+            <p class="result-count">Saving a withdrawal or cancellation releases the booth and removes the booking from the roster.</p>`)}
         </div>` : ''}
+        <p class="error" id="booking-error" role="alert"></p>
         <div class="actions"><button type="submit" class="primary">Save updates</button>${button('Back to review queue', 'queue', 'quiet')}</div>
       </form>
       <aside class="booking-summary" aria-label="Saved application status">
         ${panel(accepted ? 'Booking summary' : 'Application summary', `
-          ${badge(record.status)}
+          ${badge(displayStatus(record))}
           <dl class="facts">
+            ${record.decisions.length ? `<div><dt>Last decision</dt><dd>${escape(record.decisions.at(-1).actor)} · ${timeLabel(record.decisions.at(-1).at)}</dd></div>` : ''}
             <div><dt>Decision notice</dt><dd>${record.notified ? 'Sent' : 'Due'}</dd></div>
-            ${accepted ? `<div><dt>Booth reservation</dt><dd>${record.booths} ${plural(record.booths)} · ${record.category}</dd></div>
+            ${accepted ? `<div><dt>Booth reservation</dt><dd>${record.release ? 'Released' : `${record.booths} ${plural(record.booths)} · ${record.category}`}</dd></div>
             <div><dt>Booth needs</dt><dd>${record.needs}</dd></div>` : ''}
           </dl>
           ${actions(button('Review application', record.id, 'secondary', `aria-label="Review ${record.name}"`))}`)}
-        ${accepted ? panel('Confirmed roster', `
+        ${record.evidence ? panel('Payment record', `<dl class="facts">
+          <div><dt>${record.payment === 'verified' ? 'Verified by' : 'Authorized by'}</dt><dd>${escape(record.evidence.actor)}</dd></div>
+          <div><dt>Recorded</dt><dd>${timeLabel(record.evidence.at)}</dd></div>
+          ${record.payment === 'verified' ? `<div><dt>Amount checked</dt><dd>${money(record.evidence.amount)} CAD</dd></div><div><dt>Reference</dt><dd>${escape(record.evidence.transaction)}</dd></div>` :
+            `<div><dt>Exemption reason</dt><dd>${escape(record.evidence.reason)}</dd></div>`}
+          </dl>`) : ''}
+        ${active(record) ? panel('Confirmed roster',  `
           <span class="badge ${confirmed(record) ? 'accepted' : 'pending'}">${confirmed(record) ? 'On the roster' : 'Pending confirmation'}</span>
           <p class="booking-help">${rosterStatus(record.payment, record.participating)}</p>
           ${confirmed(record) ? actions(button('View confirmed roster', 'roster', 'secondary')) : ''}`) : ''}
       </aside>
     </div>`);
+  if (active(record)) showPaymentFields(record.payment);
   if (saved) app.querySelector('#booking-saved').focus();
 }
 
@@ -278,9 +345,37 @@ app.addEventListener('submit', event => {
   if (event.target.id !== 'vendor-follow-up') return;
   event.preventDefault();
   const values = new FormData(event.target);
-  record.notified = values.has('notified');
-  if (record.status === 'Accepted') { record.payment = values.get('payment'); record.participating = values.has('participating'); }
-  saveRecords();
+  const error = app.querySelector('#booking-error');
+  const update = {...record, notified: values.has('notified')};
+  if (active(record)) {
+    update.release = values.get('release') || '';
+    if (!update.release) {
+      update.payment = values.get('payment');
+      update.participating = values.has('participating');
+      update.evidence = null;
+      if (update.payment !== 'pending') {
+        const actor = values.get('payment-actor').trim();
+        const transaction = String(values.get('transaction') || '').trim();
+        const reason = String(values.get('reason') || '').trim();
+        const amount = Math.round(Number(values.get('amount')) * 100);
+        if (update.payment === 'verified' && (amount !== record.booths * boothFeeCents || !transaction)) {
+          error.textContent = 'Enter the exact amount due and the external transaction reference. Leave mismatches awaiting payment.';
+          return;
+        }
+        if (!actor || (update.payment === 'exempt' && !reason)) {
+          error.textContent = 'Enter the staff member and, for an exemption, the reason.';
+          return;
+        }
+        const evidence = update.payment === 'verified' ? {actor, transaction, amount} : {actor, reason};
+        const unchanged = record.payment === update.payment && Object.entries(evidence).every(([key, value]) => record.evidence?.[key] === value);
+        update.evidence = unchanged ? record.evidence : {...evidence, at: new Date().toISOString()};
+      }
+    }
+  }
+  if (!commitRecord(update)) {
+    error.textContent = 'Could not save these updates. The prior booking and booth count are unchanged. Select Save updates to retry.';
+    return;
+  }
   followUpPage(true);
 });
 
@@ -291,7 +386,18 @@ app.addEventListener('input', event => {
     showResults();
   }
 });
+function showPaymentFields(status) {
+  const evidence = app.querySelector('#payment-evidence');
+  evidence.hidden = status === 'pending';
+  app.querySelector('#payment-actor-label').textContent = status === 'exempt' ? 'Exemption authorized by' : 'Payment verified by';
+  for (const fields of evidence.querySelectorAll('[data-payment]')) {
+    fields.hidden = fields.dataset.payment !== status;
+    for (const field of fields.querySelectorAll('input')) field.disabled = fields.hidden;
+  }
+}
+
 app.addEventListener('change', event => {
+  if (event.target.name === 'payment') showPaymentFields(event.target.value);
   if (event.target.id === 'status-filter') {
     filters.status = event.target.value;
     showResults();
@@ -350,7 +456,6 @@ document.querySelector('#reset').addEventListener('click', () => resetDialog.sho
 document.querySelector('#confirm-reset').addEventListener('click', () => {
   records = fresh();
   Object.assign(filters, {query: '', status: ''});
-  storageFailed = false;
   try { localStorage.removeItem(key); } catch {}
   resetDialog.close();
   queue();
