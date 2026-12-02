@@ -398,7 +398,7 @@ signInForm.addEventListener('input', () => {
 });
 signInForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (username.value.trim().toLowerCase() !== 'admin' || password.value !== 'Market604!') {
+  if (username.value.trim().toLowerCase() !== 'admin' || password.value !== 'admin123') {
     signInError.textContent = 'The demo username or password is incorrect. Check the credentials in the project report.';
     password.setAttribute('aria-invalid', 'true');
     password.setAttribute('aria-describedby', 'sign-in-error');
