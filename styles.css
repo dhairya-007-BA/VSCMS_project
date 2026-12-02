@@ -308,3 +308,29 @@ main { padding-block: 34px 28px; }
   color: var(--ink);
   font: inherit;
 }
+
+.capacity-settings { max-width: 850px; }
+.capacity-market-field, .capacity-setting-row {
+  display: grid;
+  grid-template-columns: 1fr minmax(120px, 190px);
+  align-items: center;
+  gap: 16px;
+}
+.capacity-market-field { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+.capacity-category-fields { margin-top: 12px; }
+.capacity-setting-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.capacity-settings p, .capacity-setting-row small { color: var(--muted); }
+.capacity-settings .error { color: #8b2040; }
+.capacity-settings input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #8979a0;
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+.capacity-market-field input { margin-top: 6px; }
+.capacity-settings input[aria-invalid="true"] { border-color: #8b2040; }

@@ -1,10 +1,9 @@
 'use strict';
 
 const categories = ['Ceramics', 'Home Décor', 'Apparel', 'Jewellery', 'Paper Goods'];
-const limits = [6, 6, null, 6, 7];
+const defaultCapacity = {marketLimit: 32, limits: [6, 6, null, 6, 7]};
 const demoActor = "Demo admin";
 const boothFeeCents = 5000;
-const marketLimit = 32;
 const baseline = [5, 6, 4, 5, 7];
 const date = 'Lonsdale Quay Holiday Market · Saturday, December 12, 2026';
 const seed = [
@@ -16,6 +15,7 @@ const seed = [
   ['CC-109', 'Saltwater Silver', 'Handmade sterling silver jewellery.', 1, 'Lockable display case', 'Jewellery', 'Jewellery', 'Accepted']
 ];
 const key = 'vscms-prototype-v1';
+const capacityKey = 'vscms-capacity-2026-12-12';
 const fresh = () => seed.map(([id, name, description, booths, needs, suggested, category, status]) =>
   ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false, release: '', decisions: [], evidence: null}));
 function readRecords() {
@@ -63,6 +63,18 @@ function counts(exclude) {
   return {values, total: values.reduce((sum, value) => sum + value, 0)};
 }
 
+function readCapacitySettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(capacityKey));
+    if (Number.isSafeInteger(saved?.marketLimit) && saved.marketLimit > 0 &&
+        Array.isArray(saved.limits) && saved.limits.length === categories.length &&
+        saved.limits.every(limit => limit === null || (Number.isSafeInteger(limit) && limit >= 0))) {
+      return saved;
+    }
+  } catch {}
+  return defaultCapacity;
+}
+
 const confirmed = row => active(row) && row.payment !== 'pending' && row.participating;
 const stage = row => confirmed(row) ? 'Confirmed' : row.payment === 'pending' ? 'Awaiting payment' : 'Awaiting participation';
 function commitRecord(update) {
@@ -107,13 +119,15 @@ function render(title, description, body, step = -1) {
   window.scrollTo(0, 0);
 }
 
-function queue() {
+function queue(capacitySaved = false) {
+  const {marketLimit, limits} = readCapacitySettings();
   const {total, values} = counts();
   const pending = records.filter(row => row.status === 'Pending').length;
   const accepted = records.filter(active);
   const awaiting = accepted.filter(row => row.payment === 'pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
-    <div class="queue-nav">${actions(button('View confirmed roster', 'roster', 'primary'), button('How to use', 'guide', 'secondary'))}</div>
+    <div class="queue-nav">${actions(button('View confirmed roster', 'roster', 'primary'), button('Manage capacity', 'manage-capacity'), button('How to use', 'guide'))}</div>
+    ${capacitySaved ? '<p class="notice success" id="capacity-saved" tabindex="-1" role="status">Capacity limits saved. The dashboard reflects the new limits.</p>' : ''}
     <details id="guide" class="panel help">
       <summary>How to use this prototype</summary>
       <div class="help-content">
@@ -123,7 +137,7 @@ function queue() {
           <li>Confirm or change the simulated AI category. Use <strong>Simulate AI unavailable</strong> to try manual review.</li>
           <li>Select <strong>Check capacity</strong>, choose a decision, and select <strong>Save decision</strong>. Return to the queue to see the updated status.</li>
         </ol>
-        <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning and available decisions.</p>
+        <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning. In <strong>Manage capacity</strong>, set the Home Décor cap to 7, then recheck the application.</p>
         <p>After accepting a vendor, select <strong>Manage booking</strong> to record the decision notice, payment and participation. Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
       </div>
     </details>
@@ -148,12 +162,12 @@ function queue() {
       <h2 id="capacity-title">Capacity by category</h2>
       <ul>${categories.map((name, i) => {
         const limit = limits[i];
-        const remaining = limit === null ? marketLimit - total : limit - values[i];
+        const remaining = limit === null ? null : limit - values[i];
         const tracked = accepted.filter(row => row.category === name);
         return `<li>
-          <div class="capacity-heading"><strong>${name}</strong><span class="capacity-label${remaining ? '' : ' full'}">${limit === null ? 'No category cap' : remaining ? remaining + ' open' : 'Full'}</span></div>
-          ${limit === null ? `<span>${values[i]} reserved · ${remaining} open across the market</span>` :
-            `<progress aria-label="${name} booths reserved" value="${values[i]}" max="${limit}"></progress>
+          <div class="capacity-heading"><strong>${name}</strong><span class="capacity-label${remaining === 0 ? ' full' : ''}">${limit === null ? 'No category cap' : remaining ? remaining + ' open' : 'Full'}</span></div>
+          ${limit === null ? `<span>${values[i]} reserved · Overall market limit applies</span>` :
+            `${limit ? `<progress aria-label="${name} booths reserved" value="${values[i]}" max="${limit}"></progress>` : ''}
             <span>${values[i]} of ${limit} reserved</span>`}
           <small>${tracked.filter(confirmed).length} confirmed · ${tracked.filter(row => row.payment === 'pending').length} awaiting payment</small>
         </li>`;
@@ -161,6 +175,60 @@ function queue() {
       <p class="result-count">Booth totals include preloaded reservations. Vendor status counts cover the tracked applications.</p>
     </section></div>`);
   showResults();
+  if (capacitySaved) app.querySelector('#capacity-saved').focus();
+}
+
+function manageCapacity() {
+  const {marketLimit, limits} = readCapacitySettings();
+  const {total, values} = counts();
+  render('Manage capacity', 'Administrative Staff can update booth limits for this market date.', `
+    <form id="capacity-settings" class="panel capacity-settings" novalidate>
+      <div class="capacity-market-field">
+        <div><h2>Overall market</h2><p id="market-reserved">${total} booths reserved</p></div>
+        <label for="market-limit">Overall booth limit
+          <input id="market-limit" name="overall" type="number" min="${Math.max(1, total)}" step="1" value="${marketLimit}" aria-describedby="market-reserved">
+        </label>
+      </div>
+      <h2>Category limits</h2>
+      <p id="category-cap-help">Leave a category blank to apply the overall market limit alone.</p>
+      <div class="capacity-category-fields">
+        ${categories.map((name, i) => `
+          <div class="capacity-setting-row">
+            <div><label for="category-cap-${i}">${name} cap</label><small id="category-reserved-${i}">${values[i]} reserved</small></div>
+            <input id="category-cap-${i}" name="category-${i}" type="number" min="${values[i]}" step="1" value="${limits[i] ?? ''}" placeholder="No cap" aria-describedby="category-reserved-${i} category-cap-help">
+          </div>`).join('')}
+      </div>
+      <p id="capacity-settings-error" class="error" role="alert"></p>
+      <div class="actions"><button type="submit" class="primary">Save capacity limits</button>${button('Cancel', 'queue', 'quiet')}</div>
+    </form>`);
+}
+
+function saveCapacitySettings(form) {
+  const {total, values} = counts();
+  const marketField = form.elements.namedItem('overall');
+  const categoryFields = categories.map((_, i) => form.elements.namedItem('category-' + i));
+  const marketLimit = marketField.valueAsNumber;
+  const limits = categoryFields.map(input => input.value === '' && !input.validity.badInput ? null : input.valueAsNumber);
+  const error = app.querySelector('#capacity-settings-error');
+  for (const field of [marketField, ...categoryFields]) field.removeAttribute('aria-invalid');
+  const invalidCategory = limits.findIndex((limit, i) => limit !== null && (!Number.isSafeInteger(limit) || limit < values[i]));
+  const invalidMarket = !Number.isSafeInteger(marketLimit) || marketLimit < Math.max(1, total);
+  if (invalidMarket || invalidCategory >= 0) {
+    const field = invalidMarket ? marketField : categoryFields[invalidCategory];
+    error.textContent = invalidMarket
+      ? `Enter an overall whole-number limit of at least ${Math.max(1, total)}.`
+      : `Enter a whole-number ${categories[invalidCategory]} cap of at least ${values[invalidCategory]}, or leave it blank for no category cap.`;
+    field.setAttribute('aria-invalid', 'true');
+    field.focus();
+    return;
+  }
+  try {
+    localStorage.setItem(capacityKey, JSON.stringify({marketLimit, limits}));
+  } catch {
+    error.textContent = 'Could not save capacity limits. The prior limits are unchanged. Select Save capacity limits to retry.';
+    return;
+  }
+  queue(true);
 }
 
 function showResults() {
@@ -205,22 +273,27 @@ function review() {
 }
 
 function availability() {
+  const {marketLimit, limits} = readCapacitySettings();
   const {values, total} = counts(record);
   const index = categories.indexOf(category);
   const used = values[index];
   const limit = limits[index];
-  return {used, limit, total, full: (limit !== null && limit-used < record.booths) || marketLimit-total < record.booths};
+  const categoryFull = limit !== null && limit - used < record.booths;
+  const marketFull = marketLimit - total < record.booths;
+  return {used, limit, total, marketLimit, categoryFull, marketFull};
 }
 function capacity() {
-  const {used, limit, total, full} = availability();
+  const {used, limit, total, marketLimit, categoryFull, marketFull} = availability();
+  const full = categoryFull || marketFull;
+  const constraint = categoryFull && marketFull ? 'Both limits leave' : categoryFull ? 'The category limit leaves' : 'The overall market limit leaves';
   const options = full ? ['Waitlisted', 'Rejected'] : ['Accepted', 'Waitlisted', 'Rejected'];
   const optionText = {Accepted: ['Accept', 'Reserve the requested booth space.'], Waitlisted: ['Waitlist', 'Keep the application eligible. No booth reserved.'], Rejected: ['Reject', 'Close the application. No booth reserved.']};
   render('Capacity and decision', `${category} · ${record.booths} ${plural(record.booths)} requested`, `
     <div class="split">
-      ${panel(category, limit === null ? `<strong class="capacity-value">No category cap</strong><p>${used} reserved. The overall market limit applies.</p>` : `<strong class="capacity-value">${limit-used} available</strong><progress aria-label="${category} booths reserved" value="${used}" max="${limit}"></progress><p>${used} of ${limit} reserved</p>`)}
+      ${panel(category, limit === null ? `<strong class="capacity-value">No category cap</strong><p>${used} reserved. The overall market limit applies.</p>` : `<strong class="capacity-value">${limit-used} available</strong>${limit ? `<progress aria-label="${category} booths reserved" value="${used}" max="${limit}"></progress>` : ''}<p>${used} of ${limit} reserved</p>`)}
       ${panel('Overall market', `<strong class="capacity-value">${marketLimit-total} available</strong><progress aria-label="Total booths reserved" value="${total}" max="${marketLimit}"></progress><p>${total} of ${marketLimit} reserved</p>`)}
     </div>
-    ${full ? notice('Acceptance unavailable', 'The requested booth count exceeds available space. Check the category or choose another decision.', 'warning') :
+    ${full ? notice('Acceptance unavailable', `${constraint} too little room for this request. Recheck capacity or choose another decision.`, 'warning') :
       notice('If accepted', `${limit === null ? "" : `${used+record.booths} of ${limit} category booths and `}${total+record.booths} of ${marketLimit} market booths will be reserved.`)}
     ${active(record) ? notice('Existing allocation', 'This application’s current reservation is excluded from the capacity above so it is counted once if you accept it again.') : ''}
     <fieldset class="panel decision"><legend>Selection decision</legend>
@@ -240,7 +313,8 @@ function save() {
   }
   decision = option.value;
   const error = app.querySelector('#decision-error');
-  if (decision === 'Accepted' && availability().full) {
+  const {marketLimit, categoryFull, marketFull} = availability();
+  if (decision === 'Accepted' && (categoryFull || marketFull)) {
     error.textContent = 'The requested booths are no longer available. Recheck capacity or choose another decision.';
     return;
   }
@@ -342,6 +416,11 @@ function roster() {
   render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div class="allocation">${row.booths} ${plural(row.booths)} reserved</div><div class="row-actions">${followUp(row)}</div></li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
 }
 app.addEventListener('submit', event => {
+  if (event.target.id === 'capacity-settings') {
+    event.preventDefault();
+    saveCapacitySettings(event.target);
+    return;
+  }
   if (event.target.id !== 'vendor-follow-up') return;
   event.preventDefault();
   const values = new FormData(event.target);
@@ -424,7 +503,8 @@ app.addEventListener('click', event => {
   } else if (action?.startsWith('follow-up:')) {
     record = records.find(row => row.id === action.slice('follow-up:'.length));
     if (record && record.status !== 'Pending') followUpPage();
-  } else if (action === 'roster') roster();
+  } else if (action === 'manage-capacity') manageCapacity();
+  else if (action === 'roster') roster();
   else if (action === 'guide') {
     const guide = app.querySelector('#guide'); guide.open = true; guide.querySelector('summary').focus();
   } else if (action === 'queue') queue();
@@ -456,7 +536,10 @@ document.querySelector('#reset').addEventListener('click', () => resetDialog.sho
 document.querySelector('#confirm-reset').addEventListener('click', () => {
   records = fresh();
   Object.assign(filters, {query: '', status: ''});
-  try { localStorage.removeItem(key); } catch {}
+  try {
+    localStorage.removeItem(key);
+    localStorage.removeItem(capacityKey);
+  } catch {}
   resetDialog.close();
   queue();
 });
