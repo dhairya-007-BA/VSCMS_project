@@ -15,7 +15,7 @@ const seed = [
 ];
 const key = 'vscms-prototype-v1';
 const fresh = () => seed.map(([id, name, description, booths, needs, suggested, category, status]) =>
-  ({id, name, description, booths, needs, suggested, category, status}));
+  ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false}));
 function readRecords() {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -23,7 +23,7 @@ function readRecords() {
       row?.id === seed[i][0] && (row.category === '' || categories.includes(row.category)) &&
       ['Pending', 'Accepted', 'Waitlisted', 'Rejected'].includes(row.status) &&
       (row.status !== 'Accepted' || categories.includes(row.category)))) {
-      return fresh().map((row, i) => ({...row, category: saved[i].category, status: saved[i].status}));
+      return fresh().map((row, i) => ({...row, category: saved[i].category, status: saved[i].status, payment: saved[i].status === 'Accepted' && ['verified', 'exempt'].includes(saved[i].payment) ? saved[i].payment : 'pending', participating: saved[i].status === 'Accepted' && saved[i].participating === true, notified: saved[i].notified === true}));
     }
   } catch {}
   return fresh();
@@ -46,6 +46,9 @@ function counts(exclude) {
   return {values, total: values.reduce((sum, value) => sum + value, 0)};
 }
 
+const confirmed = row => row.status === 'Accepted' && row.payment !== 'pending' && row.participating;
+const stage = row => confirmed(row) ? 'Confirmed' : row.payment === 'pending' ? 'Awaiting payment' : 'Awaiting participation';
+function saveRecords() { try { localStorage.setItem(key, JSON.stringify(records)); storageFailed = false; } catch { storageFailed = true; } }
 const escape = value => String(value).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[c]);
@@ -75,8 +78,11 @@ function render(title, description, body, step = -1) {
 function queue() {
   const {total, values} = counts();
   const pending = records.filter(row => row.status === 'Pending').length;
+  const accepted = records.filter(row => row.status === 'Accepted');
+  const awaiting = accepted.filter(row => row.payment === 'pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
-    <details class="panel help">
+    <div class="queue-nav">${actions(button('View confirmed roster', 'roster'), button('See demo walkthrough', 'guide', 'quiet'))}</div>
+    <details id="guide" class="panel help">
       <summary>How to use this prototype</summary>
       <div class="help-content">
         <ol>
@@ -86,13 +92,15 @@ function queue() {
           <li>Select <strong>Check capacity</strong>, choose a decision, and select <strong>Save decision</strong>. Return to the queue to see the updated status.</li>
         </ol>
         <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning and available decisions.</p>
-        <p>Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
+        <p>After accepting a vendor, select <strong>Track vendor</strong> to record notification, payment and participation. Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
       </div>
     </details>
     <section class="metrics" aria-label="Market overview">
       <article><span>Applications</span><strong>${records.length}</strong><small>${pending} pending review</small></article>
       <article><span>Booths reserved</span><strong>${total}<small> / ${marketLimit}</small></strong><progress aria-label="Booths reserved" value="${total}" max="${marketLimit}"></progress></article>
       <article><span>Booths available</span><strong>${marketLimit-total}</strong><small>Across all categories</small></article>
+      <article><span>Confirmed vendors</span><strong>${accepted.filter(confirmed).length}</strong><small>Tracked applications</small></article>
+      <article><span>Awaiting payment</span><strong>${awaiting}</strong><small>Tracked applications</small></article>
     </section>
     <section class="panel queue-panel">
       <h2>Vendor applications</h2>
@@ -106,8 +114,8 @@ function queue() {
     <details class="panel help category-capacity">
       <summary>Booth capacity by category</summary>
       <div class="help-content"><ul>${categories.map((name, i) =>
-        `<li><strong>${name}</strong><span>${values[i]} of ${limits[i]} reserved</span><b>${limits[i] - values[i]} available</b></li>`).join('')}
-      </ul></div>
+        `<li><strong>${name}</strong><span>${values[i]} of ${limits[i]} reserved</span><b>${limits[i] - values[i]} available</b><small>${accepted.filter(row => row.category === name && confirmed(row)).length} confirmed · ${accepted.filter(row => row.category === name && row.payment === 'pending').length} awaiting payment</small></li>`).join('')}
+      </ul><p class="result-count">Booth totals include preloaded reservations. Vendor status counts cover the six applications shown here.</p></div>
     </details>`);
   showResults();
 }
@@ -121,8 +129,8 @@ function showResults() {
     <li>
       <div class="vendor"><strong>${row.name}</strong><span>${row.id} · ${row.category || 'Category pending review'}</span></div>
       <div class="allocation"><span>${row.booths} ${plural(row.booths)} requested</span>${badge(row.status)}
-      ${row.status === 'Accepted' ? '<small>Awaiting payment</small>' : ''}</div>
-      ${button('Review <span aria-hidden="true">→</span>', row.id, 'secondary', `aria-label="Review ${row.name}"`)}
+      ${row.status === 'Accepted' ? `<small>${stage(row)}</small>` : ''}</div>
+      <div class="row-actions">${button('Review →', row.id, 'secondary', `aria-label="Review ${row.name}"`)}${row.status !== 'Pending' ? button('Track vendor', 'track:' + row.id, 'quiet', `aria-label="Track ${row.name}"`) : ''}</div>
     </li>`).join('')}</ul>` : notice('No matching applications', 'Try a different search or status.') + button('Clear filters', 'clear');
 }
 
@@ -188,15 +196,45 @@ function save() {
   decision = option.value;
   if (decision === 'Accepted' && availability().full) return;
   record.category = category;
+  if (record.status !== decision) record.notified = false;
+  if (decision !== 'Accepted') { record.payment = 'pending'; record.participating = false; }
   record.status = decision;
-  try { localStorage.setItem(key, JSON.stringify(records)); } catch { storageFailed = true; }
+  saveRecords();
   render('Decision saved', 'The review queue now reflects this decision.', `
     ${notice(record.name + ' · ' + decision,
-      decision === 'Accepted' ? `${record.booths} ${plural(record.booths)} reserved · Awaiting payment` : 'No booths reserved.', 'success')}
+      decision === 'Accepted' ? `${record.booths} ${plural(record.booths)} reserved · ${stage(record)}` : 'No booths reserved.', 'success')}
     ${panel('Updated market capacity', `<p>${counts().total} of ${marketLimit} booths reserved</p>`)}
     ${storageFailed ? notice('Session only', 'This browser could not store the decision after a reload.', 'warning') : ''}
-    ${actions(button('Back to review queue →', 'queue', 'primary'))}`, 3);
+    ${actions(button('Track vendor →', 'track:' + record.id, 'primary'), button('Back to review queue', 'queue'))}`, 3);
 }
+function tracking() {
+  const accepted = record.status === 'Accepted';
+  render('Track vendor', record.name + ' · ' + record.id, `
+    ${notice('Selection decision', record.status + (accepted ? ' · ' + stage(record) : ''))}
+    <form id="tracking">
+      ${panel('Applicant notification', `<label class="checkline"><input name="notified" type="checkbox"${record.notified ? ' checked' : ''}> Staff communicated the decision externally</label>`)}
+      ${accepted ? panel('Payment and participation', `<label>External payment status<select name="payment">
+        ${[['pending','Awaiting payment'],['verified','Verified externally'],['exempt','Authorized exemption']].map(([value,label]) =>
+          `<option value="${value}"${record.payment === value ? ' selected' : ''}>${label}</option>`).join('')}
+        </select></label><label class="checkline"><input type="checkbox" name="participating"${record.participating ? ' checked' : ''}> Vendor confirmed participation</label>
+        <p class="result-count">Both updates apply to the same allocation. The booth count stays unchanged.</p>`) : ''}
+      <div class="actions"><button type="submit" class="primary">Save tracking changes</button>${button('Back to review queue', 'queue')}${button('View confirmed roster', 'roster')}</div>
+    </form>`);
+}
+function roster() {
+  const rows = records.filter(confirmed);
+  render('Confirmed roster', date, panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div>${row.booths} ${plural(row.booths)} reserved</div>${button('Track vendor', 'track:' + row.id)}</li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
+}
+app.addEventListener('submit', event => {
+  if (event.target.id !== 'tracking') return;
+  event.preventDefault();
+  const values = new FormData(event.target);
+  record.notified = values.has('notified');
+  if (record.status === 'Accepted') { record.payment = values.get('payment'); record.participating = values.has('participating'); }
+  saveRecords(); tracking();
+  app.querySelector('form').insertAdjacentHTML('beforebegin', storageFailed ? notice('Saved for this session', 'This browser could not persist the update.', 'warning') : '<p class="notice success" role="status">Tracking changes saved.</p>');
+});
+
 
 app.addEventListener('input', event => {
   if (event.target.id === 'search') {
@@ -228,6 +266,12 @@ app.addEventListener('click', event => {
     decision = '';
     manual = false;
     details();
+  } else if (action?.startsWith('track:')) {
+    record = records.find(row => row.id === action.slice(6));
+    if (record && record.status !== 'Pending') tracking();
+  } else if (action === 'roster') roster();
+  else if (action === 'guide') {
+    const guide = app.querySelector('#guide'); guide.open = true; guide.querySelector('summary').focus();
   } else if (action === 'queue') queue();
   else if (action === 'clear') {
     filters.query = '';
