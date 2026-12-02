@@ -63,7 +63,7 @@ const notice = (title, text, type = 'note') =>
   `<div class="notice ${type}"><strong>${title}</strong><p>${text}</p></div>`;
 
 function render(title, description, body, step = -1) {
-  const name = step >= 0 ? `${record.id} · ${record.name}` : 'Vendor operations';
+  const name = step >= 0 ? `${record.id} · ${record.name}` : date;
   const steps = ['Application', 'Category', 'Decision', 'Confirmation'];
   app.innerHTML = `<div class="page-heading">
     <div class="heading-copy"><p class="eyebrow">${name}</p><h1 tabindex="-1">${title}</h1><p>${description}</p></div>
@@ -72,7 +72,8 @@ function render(title, description, body, step = -1) {
   ${step >= 0 ? `<nav aria-label="Review progress"><ol class="steps">${steps.map((label, i) =>
     `<li${i === step ? ' aria-current="step"' : ''} class="${i < step ? 'complete' : ''}"><span>${i < step ? '✓' : i + 1}</span>${label}</li>`).join('')}</ol></nav>` : ''}
   ${body}`;
-  app.querySelector('h1').focus();
+  app.querySelector('h1').focus({preventScroll: true});
+  window.scrollTo(0, 0);
 }
 
 function queue() {
@@ -81,7 +82,7 @@ function queue() {
   const accepted = records.filter(row => row.status === 'Accepted');
   const awaiting = accepted.filter(row => row.payment === 'pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
-    <div class="queue-nav">${actions(button('View confirmed roster', 'roster'), button('See demo walkthrough', 'guide', 'quiet'))}</div>
+    <div class="queue-nav">${actions(button('View confirmed roster', 'roster', 'primary'), button('How to use', 'guide', 'secondary'))}</div>
     <details id="guide" class="panel help">
       <summary>How to use this prototype</summary>
       <div class="help-content">
@@ -102,8 +103,9 @@ function queue() {
       <article><span>Confirmed vendors</span><strong>${accepted.filter(confirmed).length}</strong><small>Tracked applications</small></article>
       <article><span>Awaiting payment</span><strong>${awaiting}</strong><small>Tracked applications</small></article>
     </section>
-    <section class="panel queue-panel">
-      <h2>Vendor applications</h2>
+    <div class="queue-layout">
+    <section class="panel queue-panel" aria-labelledby="queue-title">
+      <h2 id="queue-title">Vendor applications</h2>
       <div class="filters">
         <label>Search applications<input id="search" type="search" value="${escape(filters.query)}" placeholder="Vendor, application ID or category"></label>
         <label>Status<select id="status-filter"><option value="">All statuses</option>${statuses.map(status =>
@@ -111,12 +113,20 @@ function queue() {
       </div>
       <p class="result-count" id="result-count" role="status"></p><div id="results"></div>
     </section>
-    <details class="panel help category-capacity">
-      <summary>Booth capacity by category</summary>
-      <div class="help-content"><ul>${categories.map((name, i) =>
-        `<li><strong>${name}</strong><span>${values[i]} of ${limits[i]} reserved</span><b>${limits[i] - values[i]} available</b><small>${accepted.filter(row => row.category === name && confirmed(row)).length} confirmed · ${accepted.filter(row => row.category === name && row.payment === 'pending').length} awaiting payment</small></li>`).join('')}
-      </ul><p class="result-count">Booth totals include preloaded reservations. Vendor status counts cover the six applications shown here.</p></div>
-    </details>`);
+    <section class="panel category-capacity" aria-labelledby="capacity-title">
+      <h2 id="capacity-title">Capacity by category</h2>
+      <ul>${categories.map((name, i) => {
+        const remaining = limits[i] - values[i];
+        const tracked = accepted.filter(row => row.category === name);
+        return `<li>
+          <div class="capacity-heading"><strong>${name}</strong><span class="capacity-label${remaining ? '' : ' full'}">${remaining ? remaining + ' open' : 'Full'}</span></div>
+          <progress aria-label="${name} booths reserved" value="${values[i]}" max="${limits[i]}"></progress>
+          <span>${values[i]} of ${limits[i]} reserved</span>
+          <small>${tracked.filter(confirmed).length} confirmed · ${tracked.filter(row => row.payment === 'pending').length} awaiting payment</small>
+        </li>`;
+      }).join('')}</ul>
+      <p class="result-count">Booth totals include preloaded reservations. Vendor status counts cover the tracked applications.</p>
+    </section></div>`);
   showResults();
 }
 
@@ -223,7 +233,7 @@ function tracking() {
 }
 function roster() {
   const rows = records.filter(confirmed);
-  render('Confirmed roster', date, panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div>${row.booths} ${plural(row.booths)} reserved</div>${button('Track vendor', 'track:' + row.id)}</li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
+  render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div>${row.booths} ${plural(row.booths)} reserved</div>${button('Track vendor', 'track:' + row.id)}</li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
 }
 app.addEventListener('submit', event => {
   if (event.target.id !== 'tracking') return;
@@ -306,4 +316,67 @@ document.querySelector('#confirm-reset').addEventListener('click', () => {
   resetDialog.close();
   queue();
 });
-queue();
+
+// Client-side classroom sign-in. The demo credentials are public by design.
+const sessionKey = 'vscms-admin-demo-session';
+const signIn = document.querySelector('#sign-in');
+const signInForm = document.querySelector('#sign-in-form');
+const signInError = document.querySelector('#sign-in-error');
+const username = document.querySelector('#username');
+const password = document.querySelector('#password');
+const togglePassword = document.querySelector('#toggle-password');
+
+function setPasswordVisible(visible) {
+  password.type = visible ? 'text' : 'password';
+  togglePassword.textContent = visible ? 'Hide password' : 'Show password';
+}
+
+function setAdminView(active) {
+  signIn.hidden = active;
+  app.hidden = !active;
+  document.querySelector('#admin-menu').hidden = !active;
+  document.querySelector('#reset').hidden = !active;
+  document.querySelector('#skip').href = active ? '#app' : '#sign-in';
+  if (active) {
+    queue();
+  } else {
+    app.replaceChildren();
+    Object.assign(filters, {query: '', status: ''});
+    record = undefined;
+    signInForm.reset();
+    setPasswordVisible(false);
+    signInError.textContent = '';
+    password.removeAttribute('aria-invalid');
+    password.removeAttribute('aria-describedby');
+  }
+}
+
+togglePassword.addEventListener('click', () => setPasswordVisible(password.type === 'password'));
+signInForm.addEventListener('input', () => {
+  signInError.textContent = '';
+  password.removeAttribute('aria-invalid');
+  password.removeAttribute('aria-describedby');
+});
+signInForm.addEventListener('submit', event => {
+  event.preventDefault();
+  if (username.value.trim().toLowerCase() !== 'admin' || password.value !== 'Market604!') {
+    signInError.textContent = 'The demo username or password is incorrect. Check the credentials in the project report.';
+    password.setAttribute('aria-invalid', 'true');
+    password.setAttribute('aria-describedby', 'sign-in-error');
+    password.focus();
+    return;
+  }
+  try { sessionStorage.setItem(sessionKey, 'active'); } catch {}
+  signInForm.reset();
+  setPasswordVisible(false);
+  setAdminView(true);
+});
+document.querySelector('#sign-out').addEventListener('click', () => {
+  try { sessionStorage.removeItem(sessionKey); } catch {}
+  setAdminView(false);
+  username.focus();
+});
+
+let resumeAdmin = false;
+try { resumeAdmin = sessionStorage.getItem(sessionKey) === 'active'; } catch {}
+setAdminView(resumeAdmin);
