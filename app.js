@@ -57,6 +57,10 @@ const statusLabel = status => status === 'Pending' ? 'Pending review' : status;
 const badge = status => `<span class="badge ${status.toLowerCase()}">${statusLabel(status)}</span>`;
 const button = (label, action, type = 'secondary', attrs = '') =>
   `<button type="button" class="${type}" data-action="${action}" ${attrs}>${label}</button>`;
+const followUp = (row, type = 'secondary') => button(
+  row.status === 'Accepted' ? 'Manage booking' : 'Update notification',
+  'follow-up:' + row.id, type, `aria-label="${row.status === 'Accepted' ? 'Manage booking for' : 'Update notification for'} ${row.name}"`
+);
 const actions = (...items) => `<div class="actions">${items.join('')}</div>`;
 const panel = (title, content) => `<section class="panel"><h2>${title}</h2>${content}</section>`;
 const notice = (title, text, type = 'note') =>
@@ -87,13 +91,13 @@ function queue() {
       <summary>How to use this prototype</summary>
       <div class="help-content">
         <ol>
-          <li>Search or filter the queue and select <strong>Review</strong> on any application.</li>
+          <li>Search or filter the queue and select <strong>Review</strong> on a pending application. For a decided application, open its booking or notification to review the decision again.</li>
           <li>Check the vendor’s submission and booth request, then select <strong>Continue to category</strong>.</li>
           <li>Confirm or change the simulated AI category. Use <strong>Simulate AI unavailable</strong> to try manual review.</li>
           <li>Select <strong>Check capacity</strong>, choose a decision, and select <strong>Save decision</strong>. Return to the queue to see the updated status.</li>
         </ol>
         <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning and available decisions.</p>
-        <p>After accepting a vendor, select <strong>Track vendor</strong> to record notification, payment and participation. Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
+        <p>After accepting a vendor, select <strong>Manage booking</strong> to record the decision notice, payment and participation. Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
       </div>
     </details>
     <section class="metrics" aria-label="Market overview">
@@ -138,9 +142,9 @@ function showResults() {
   app.querySelector('#results').innerHTML = matches.length ? `<ul class="applications">${matches.map(row => `
     <li>
       <div class="vendor"><strong>${row.name}</strong><span>${row.id} · ${row.category || 'Category pending review'}</span></div>
-      <div class="allocation"><span>${row.booths} ${plural(row.booths)} requested</span>${badge(row.status)}
-      ${row.status === 'Accepted' ? `<small>${stage(row)}</small>` : ''}</div>
-      <div class="row-actions">${button('Review →', row.id, 'secondary', `aria-label="Review ${row.name}"`)}${row.status !== 'Pending' ? button('Track vendor', 'track:' + row.id, 'quiet', `aria-label="Track ${row.name}"`) : ''}</div>
+      <div class="allocation"><span>${row.booths} ${plural(row.booths)} ${row.status === 'Accepted' ? 'reserved' : 'requested'}</span>${badge(row.status)}
+      ${row.status === 'Accepted' ? `<small>${stage(row)}</small>` : row.status !== 'Pending' ? `<small>${row.notified ? 'Vendor notified' : 'Notification due'}</small>` : ''}</div>
+      <div class="row-actions">${row.status === 'Pending' ? button('Review →', row.id, 'secondary', `aria-label="Review ${row.name}"`) : followUp(row)}</div>
     </li>`).join('')}</ul>` : notice('No matching applications', 'Try a different search or status.') + button('Clear filters', 'clear');
 }
 
@@ -215,34 +219,69 @@ function save() {
       decision === 'Accepted' ? `${record.booths} ${plural(record.booths)} reserved · ${stage(record)}` : 'No booths reserved.', 'success')}
     ${panel('Updated market capacity', `<p>${counts().total} of ${marketLimit} booths reserved</p>`)}
     ${storageFailed ? notice('Session only', 'This browser could not store the decision after a reload.', 'warning') : ''}
-    ${actions(button('Track vendor →', 'track:' + record.id, 'primary'), button('Back to review queue', 'queue'))}`, 3);
+    ${actions(followUp(record, 'primary'), button('Back to review queue', 'queue'))}`, 3);
 }
-function tracking() {
+const paymentOptions = [
+  ['pending', 'Awaiting payment'],
+  ['verified', 'Payment verified'],
+  ['exempt', 'Authorized exemption']
+];
+
+function rosterStatus(payment, participating) {
+  if (payment === 'pending' && !participating) return 'Verify payment or record an exemption, then confirm participation.';
+  if (payment === 'pending') return 'Verify payment or record an authorized exemption.';
+  if (!participating) return 'Record the vendor’s participation confirmation.';
+  return 'Payment and participation requirements are met.';
+}
+
+function followUpPage(saved = false) {
   const accepted = record.status === 'Accepted';
-  render('Track vendor', record.name + ' · ' + record.id, `
-    ${notice('Selection decision', record.status + (accepted ? ' · ' + stage(record) : ''))}
-    <form id="tracking">
-      ${panel('Applicant notification', `<label class="checkline"><input name="notified" type="checkbox"${record.notified ? ' checked' : ''}> Staff communicated the decision externally</label>`)}
-      ${accepted ? panel('Payment and participation', `<label>External payment status<select name="payment">
-        ${[['pending','Awaiting payment'],['verified','Verified externally'],['exempt','Authorized exemption']].map(([value,label]) =>
-          `<option value="${value}"${record.payment === value ? ' selected' : ''}>${label}</option>`).join('')}
-        </select></label><label class="checkline"><input type="checkbox" name="participating"${record.participating ? ' checked' : ''}> Vendor confirmed participation</label>
-        <p class="result-count">Both updates apply to the same allocation. The booth count stays unchanged.</p>`) : ''}
-      <div class="actions"><button type="submit" class="primary">Save tracking changes</button>${button('Back to review queue', 'queue')}${button('View confirmed roster', 'roster')}</div>
-    </form>`);
+  render(record.name, `Application ${record.id} · ${accepted ? 'Manage booking' : 'Update notification'}`, `
+    ${saved ? `<p id="booking-saved" class="notice ${storageFailed ? 'warning' : 'success'}" role="status" tabindex="-1">${storageFailed ? 'Updates saved for this session only.' : 'Updates saved.'}</p>` : ''}
+    <div class="booking-layout">
+      <form id="vendor-follow-up">
+        ${panel('Decision notice', `<p class="booking-help">Contact the vendor outside this prototype, then record that you’ve shared the decision.</p>
+          <label class="checkline"><input name="notified" type="checkbox"${record.notified ? ' checked' : ''}> Vendor notified</label>`)}
+        ${accepted ? `<div class="booking-checks">
+          ${panel('Payment', `<p class="booking-help">Record the outcome after checking payment externally.</p>
+            <label>Payment status<select name="payment">
+              ${paymentOptions.map(([value, label]) => `<option value="${value}"${record.payment === value ? ' selected' : ''}>${label}</option>`).join('')}
+            </select></label>`)}
+          ${panel('Participation', `<p class="booking-help">Record the vendor’s confirmation for this market date.</p>
+            <label class="checkline"><input name="participating" type="checkbox"${record.participating ? ' checked' : ''}> Participation confirmed</label>`)}
+        </div>` : ''}
+        <div class="actions"><button type="submit" class="primary">Save updates</button>${button('Back to review queue', 'queue', 'quiet')}</div>
+      </form>
+      <aside class="booking-summary" aria-label="Saved application status">
+        ${panel(accepted ? 'Booking summary' : 'Application summary', `
+          ${badge(record.status)}
+          <dl class="facts">
+            <div><dt>Decision notice</dt><dd>${record.notified ? 'Sent' : 'Due'}</dd></div>
+            ${accepted ? `<div><dt>Booth reservation</dt><dd>${record.booths} ${plural(record.booths)} · ${record.category}</dd></div>
+            <div><dt>Booth needs</dt><dd>${record.needs}</dd></div>` : ''}
+          </dl>
+          ${actions(button('Review application', record.id, 'secondary', `aria-label="Review ${record.name}"`))}`)}
+        ${accepted ? panel('Confirmed roster', `
+          <span class="badge ${confirmed(record) ? 'accepted' : 'pending'}">${confirmed(record) ? 'On the roster' : 'Pending confirmation'}</span>
+          <p class="booking-help">${rosterStatus(record.payment, record.participating)}</p>
+          ${confirmed(record) ? actions(button('View confirmed roster', 'roster', 'secondary')) : ''}`) : ''}
+      </aside>
+    </div>`);
+  if (saved) app.querySelector('#booking-saved').focus();
 }
+
 function roster() {
   const rows = records.filter(confirmed);
-  render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div>${row.booths} ${plural(row.booths)} reserved</div>${button('Track vendor', 'track:' + row.id)}</li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
+  render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div class="allocation">${row.booths} ${plural(row.booths)} reserved</div><div class="row-actions">${followUp(row)}</div></li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
 }
 app.addEventListener('submit', event => {
-  if (event.target.id !== 'tracking') return;
+  if (event.target.id !== 'vendor-follow-up') return;
   event.preventDefault();
   const values = new FormData(event.target);
   record.notified = values.has('notified');
   if (record.status === 'Accepted') { record.payment = values.get('payment'); record.participating = values.has('participating'); }
-  saveRecords(); tracking();
-  app.querySelector('form').insertAdjacentHTML('beforebegin', storageFailed ? notice('Saved for this session', 'This browser could not persist the update.', 'warning') : '<p class="notice success" role="status">Tracking changes saved.</p>');
+  saveRecords();
+  followUpPage(true);
 });
 
 
@@ -276,9 +315,9 @@ app.addEventListener('click', event => {
     decision = '';
     manual = false;
     details();
-  } else if (action?.startsWith('track:')) {
-    record = records.find(row => row.id === action.slice(6));
-    if (record && record.status !== 'Pending') tracking();
+  } else if (action?.startsWith('follow-up:')) {
+    record = records.find(row => row.id === action.slice('follow-up:'.length));
+    if (record && record.status !== 'Pending') followUpPage();
   } else if (action === 'roster') roster();
   else if (action === 'guide') {
     const guide = app.querySelector('#guide'); guide.open = true; guide.querySelector('summary').focus();
