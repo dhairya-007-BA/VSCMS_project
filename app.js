@@ -6,7 +6,9 @@ const defaultCapacity = {marketLimit: 32, limits: [6, 6, null, 6, 7]};
 const boothFeeCents = 5000;
 const baseline = [5, 6, 4, 5, 7];
 const originalEvent = {id:'original', name:'Lonsdale Quay Holiday Market', day:'2026-12-12', limit:32, sample:true};
+const winterEvent = {id:'demo-winter-makers', name:'Winter Makers Market', day:'2026-12-20', limit:20, sample:true};
 const demoStaff = {id:'demo', name:'Bahar', role:'Administrator'};
+const demoEmployee = {id:'demo-morgan', name:'Morgan Demo', role:'Administrative Staff'};
 const eventsKey = 'vscms-market-dates';
 const staffKey = 'vscms-staff-profiles';
 const marketDate = day => new Intl.DateTimeFormat('en-CA', {
@@ -25,8 +27,18 @@ function readList(storageKey) {
       .map(item => [item.id, item])).values()];
   } catch { return []; }
 }
-let events = [originalEvent, ...readList(eventsKey)];
-let staff = [demoStaff, ...readList(staffKey)];
+const savedEvents = readList(eventsKey);
+const savedStaff = readList(staffKey);
+let events = [originalEvent, ...savedEvents];
+let staff = [demoStaff, ...savedStaff];
+if (!savedEvents.some(item => item.id === winterEvent.id ||
+    (item.name.toLowerCase() === winterEvent.name.toLowerCase() && item.day === winterEvent.day))) {
+  events.splice(1, 0, winterEvent);
+}
+if (!savedStaff.some(item => item.id === demoEmployee.id ||
+    (item.name.toLowerCase() === demoEmployee.name.toLowerCase() && item.role === demoEmployee.role))) {
+  staff.splice(1, 0, demoEmployee);
+}
 let eventRecord = originalEvent;
 let employee = demoStaff;
 const canOrganize = () => employee === demoStaff || employee.role === 'Market Organizer';
@@ -737,7 +749,7 @@ function staffPage() {
 
 function saveList(storageKey, updated, errorId) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(updated.filter(item => item !== originalEvent && item !== demoStaff)));
+    localStorage.setItem(storageKey, JSON.stringify(updated.filter(item => ![originalEvent, winterEvent, demoStaff, demoEmployee].includes(item))));
     return true;
   } catch {
     app.querySelector('#' + errorId).textContent = 'Could not save. Try again.';
