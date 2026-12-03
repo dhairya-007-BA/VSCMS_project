@@ -146,7 +146,7 @@ function workspacePicker(label, selected, items, scope, subtitle) {
 function render(title, description, body, step = -1, currentPage = 'queue') {
   const pages = [['dashboard', 'Overview'], ['queue', 'Review queue'],
     ...(canAdminister() ? [['manage-capacity', 'Manage capacity'], ['roster', 'Confirmed roster']] : []),
-    ['events', 'Events'], ['staff', 'Staff'], ['guide', 'Guide']];
+    ['events', 'Events'], ['staff', 'Employees'], ['guide', 'Guide']];
   const links = pages.map(([action, label], index) =>
     `${index === 0 || action === 'events' ? `<p class="nav-section">${index === 0 ? 'Operations' : 'Workspace'}</p>` : ''}
     ${button(label, action, 'quiet', currentPage === action ? 'aria-current="page"' : '')}`).join('');
@@ -192,7 +192,7 @@ function dashboard() {
   const needsFollowUp = reserved && (!onRoster || !cedar.notified);
   const canContinue = needsFollowUp || onRoster ? canAdminister() : canOrganize();
   const focusAction = !canContinue ? 'staff' : needsFollowUp ? 'follow-up:CC-104' : onRoster ? 'roster' : 'CC-104';
-  const focusLabel = !canContinue ? 'Switch staff profile' : needsFollowUp ? (settled ? 'Complete Cedar & Clay booking' : 'Record Cedar & Clay payment') : onRoster ? 'View confirmed roster' : 'Review Cedar & Clay';
+  const focusLabel = !canContinue ? 'Switch employee profile' : needsFollowUp ? (settled ? 'Complete Cedar & Clay booking' : 'Record Cedar & Clay payment') : onRoster ? 'View confirmed roster' : 'Review Cedar & Clay';
   const milestones = [
     ['Review and reserve', reserved, 'Correct the category to Ceramics and accept the one-booth request.'],
     ['Verify payment', settled, 'Record the demo e-transfer or an authorized exemption.'],
@@ -251,7 +251,7 @@ function guidePage() {
         <li>Select <strong>Check capacity</strong>, choose an outcome, and select <strong>Save decision</strong>.</li>
       </ol>${actions(button('Open review queue', 'queue', 'secondary'))}`)}
       ${panel('Complete the booking', `<p>Open <strong>Manage booking</strong> for an accepted vendor. Record the applicant notification, verify payment or record an exemption, then confirm participation separately. Save the updates and check the <strong>Confirmed roster</strong>.</p>
-      <p class="result-count">Use <strong>Staff</strong> to switch profiles. The Market Organizer records decisions, and Administrative Staff handle booking updates and rosters.</p>`)}
+      <p class="result-count">Use <strong>Employees</strong> to switch profiles. The Market Organizer records decisions, and Administrative Staff handle booking updates and rosters.</p>`)}
       ${panel('Try the sample scenarios', `<ul class="guide-steps">
         <li>At the original Lonsdale Quay event, change <strong>Cedar &amp; Clay</strong> from Home Décor to Ceramics and accept its one-booth request.</li>
         <li>For <strong>Rain City Candle Co.</strong>, keep Home Décor selected to see the category-cap warning in the original demo. Try increasing its cap in <strong>Manage capacity</strong>.</li>
@@ -693,8 +693,8 @@ app.addEventListener('click', event => {
 });
 
 function restricted(title, role) {
-  render(title, 'Switch staff profiles to continue.', panel('Role required',
-    `<p>This action is available to ${role} in the proposed workflow.</p>${actions(button('Switch staff profile', 'staff', 'primary'))}`));
+  render(title, 'Switch employee profiles to continue.', panel('Role required',
+    `<p>This action is available to ${role} in the proposed workflow.</p>${actions(button('Switch employee profile', 'staff', 'primary'))}`));
 }
 
 function selectEvent(item) {
@@ -722,15 +722,15 @@ function eventsPage() {
 }
 
 function staffPage() {
-  render('Staff', 'Switch demo profiles to review the responsibilities of each role.', `
+  render('Employees', 'Switch demo profiles to review the responsibilities of each role.', `
     <div class="split">
-      ${panel('Active profile', `${workspacePicker('Staff profile', employee, staff, 'profile', item => item.role)}
-        <p class="result-count">Profiles and event data are saved in this browser. Staff can switch roles for the classroom demo.</p>`)}
-      ${canAdminister() ? panel('Add a staff profile', `<form id="staff-add" class="workspace-form">
+      ${panel('Active profile', `${workspacePicker('Employee profile', employee, staff, 'profile', item => item.role)}
+        <p class="result-count">Profiles and event data are saved in this browser. Employees can switch roles for the classroom demo.</p>`)}
+      ${canAdminister() ? panel('Add an employee profile', `<form id="staff-add" class="workspace-form">
         <label>Display name<input name="name" required maxlength="80"></label>
         <label>Role<select name="role"><option>Market Organizer</option><option>Administrative Staff</option></select></label>
         <p id="staff-error" class="error" role="alert"></p>
-        <button class="primary" type="submit">Add staff profile</button>
+        <button class="primary" type="submit">Add employee profile</button>
       </form>`) : ''}
     </div>`, -1, 'staff');
 }
