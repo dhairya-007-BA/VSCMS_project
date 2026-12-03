@@ -2,10 +2,35 @@
 
 const categories = ['Ceramics', 'Home Décor', 'Apparel', 'Jewellery', 'Paper Goods'];
 const defaultCapacity = {marketLimit: 32, limits: [6, 6, null, 6, 7]};
-const demoActor = "Demo admin";
+
 const boothFeeCents = 5000;
 const baseline = [5, 6, 4, 5, 7];
-const date = 'Lonsdale Quay Holiday Market · Saturday, December 12, 2026';
+const originalEvent = {id:'original', name:'Lonsdale Quay Holiday Market', day:'2026-12-12', limit:32, sample:true};
+const demoStaff = {id:'demo', name:'Bahar', role:'Administrator'};
+const eventsKey = 'vscms-market-dates';
+const staffKey = 'vscms-staff-profiles';
+const marketDate = day => new Intl.DateTimeFormat('en-CA', {
+  weekday:'long', year:'numeric', month:'long', day:'numeric', timeZone:'UTC'
+}).format(new Date(day + 'T12:00:00Z'));
+const shortMarketDate = day => new Intl.DateTimeFormat('en-CA', {
+  month:'short', day:'numeric', year:'numeric', timeZone:'UTC'
+}).format(new Date(day + 'T12:00:00Z'));
+
+function readList(storageKey) {
+  try {
+    const values = JSON.parse(localStorage.getItem(storageKey));
+    if (!Array.isArray(values)) return [];
+    const builtinId = storageKey === eventsKey ? originalEvent.id : demoStaff.id;
+    return [...new Map(values.filter(item => item?.id && item.id !== builtinId)
+      .map(item => [item.id, item])).values()];
+  } catch { return []; }
+}
+let events = [originalEvent, ...readList(eventsKey)];
+let staff = [demoStaff, ...readList(staffKey)];
+let eventRecord = originalEvent;
+let employee = demoStaff;
+const canOrganize = () => employee === demoStaff || employee.role === 'Market Organizer';
+const canAdminister = () => employee === demoStaff || employee.role === 'Administrative Staff';
 const seed = [
   ['CC-104', 'Cedar & Clay', 'Handmade ceramic mugs, bowls and planters.', 1, 'Electrical access requested', 'Home Décor', '', 'Pending'],
   ['CC-105', 'North Shore Threads', 'Screen-printed cotton tees and sweatshirts.', 1, 'Clothing rack', 'Apparel', '', 'Pending'],
@@ -14,18 +39,19 @@ const seed = [
   ['CC-108', 'Juniper Stitch Studio', 'Reworked jackets and embroidered tote bags.', 2, 'Two adjacent booths requested', 'Apparel', '', 'Pending'],
   ['CC-109', 'Saltwater Silver', 'Handmade sterling silver jewellery.', 1, 'Lockable display case', 'Jewellery', 'Jewellery', 'Accepted']
 ];
-const key = 'vscms-prototype-v1';
-const capacityKey = 'vscms-capacity-2026-12-12';
-const fresh = () => seed.map(([id, name, description, booths, needs, suggested, category, status]) =>
+const recordKey = () => eventRecord === originalEvent ? 'vscms-prototype-v1' : 'vscms-bookings:' + eventRecord.id;
+const capacityKey = () => eventRecord === originalEvent ? 'vscms-capacity-2026-12-12' : 'vscms-capacity:' + eventRecord.id;
+const fresh = () => (eventRecord.sample ? seed : []).map(([id, name, description, booths, needs, suggested, category, status]) =>
   ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false, release: '', decisions: [], evidence: null}));
 function readRecords() {
   try {
-    const saved = JSON.parse(localStorage.getItem(key));
-    if (Array.isArray(saved) && saved.length === seed.length && saved.every((row, i) =>
-      row?.id === seed[i][0] && (row.category === '' || categories.includes(row.category)) &&
+    const initial = fresh();
+    const saved = JSON.parse(localStorage.getItem(recordKey()));
+    if (Array.isArray(saved) && saved.length === initial.length && saved.every((row, i) =>
+      row?.id === initial[i].id && (row.category === '' || categories.includes(row.category)) &&
       ['Pending', 'Accepted', 'Waitlisted', 'Rejected'].includes(row.status) &&
       (row.status !== 'Accepted' || categories.includes(row.category)))) {
-      return fresh().map((row, i) => {
+      return initial.map((row, i) => {
         const item = saved[i];
         const evidence = item.evidence && typeof item.evidence.actor === 'string' ? item.evidence : null;
         const accepted = item.status === 'Accepted';
@@ -33,7 +59,7 @@ function readRecords() {
           payment: accepted && evidence && ['verified', 'exempt'].includes(item.payment) ? item.payment : 'pending',
           participating: accepted && item.participating === true,
           release: accepted && ['Withdrawn', 'Cancelled'].includes(item.release) ? item.release : '',
-          notified: item.notified === true,
+          notified: item.notified === true, noticeAt: item.noticeAt || null,
           decisions: Array.isArray(item.decisions) ? item.decisions.filter(entry =>
             entry && typeof entry.actor === 'string' && typeof entry.at === 'string') : []};
       });
@@ -50,13 +76,14 @@ let manual = false;
 const app = document.querySelector('#app');
 const filters = {query: '', status: ''};
 const statuses = ['Pending', 'Accepted', 'Waitlisted', 'Rejected', 'Withdrawn', 'Cancelled'];
+const queueStatuses = [...statuses, 'Awaiting payment', 'Awaiting participation', 'Confirmed'];
 const active = row => row.status === 'Accepted' && !row.release;
 const displayStatus = row => row.release || row.status;
 const money = cents => new Intl.NumberFormat('en-CA', {style: 'currency', currency: 'CAD'}).format(cents / 100);
 const timeLabel = value => new Date(value).toLocaleString('en-CA', {timeZone: 'America/Vancouver', timeZoneName: 'short'});
 
 function counts(exclude) {
-  const values = [...baseline];
+  const values = eventRecord === originalEvent ? [...baseline] : categories.map(() => 0);
   for (const row of records) {
     if (row !== exclude && active(row)) values[categories.indexOf(row.category)] += row.booths;
   }
@@ -65,14 +92,14 @@ function counts(exclude) {
 
 function readCapacitySettings() {
   try {
-    const saved = JSON.parse(localStorage.getItem(capacityKey));
+    const saved = JSON.parse(localStorage.getItem(capacityKey()));
     if (Number.isSafeInteger(saved?.marketLimit) && saved.marketLimit > 0 &&
         Array.isArray(saved.limits) && saved.limits.length === categories.length &&
         saved.limits.every(limit => limit === null || (Number.isSafeInteger(limit) && limit >= 0))) {
       return saved;
     }
   } catch {}
-  return defaultCapacity;
+  return eventRecord === originalEvent ? defaultCapacity : {marketLimit:eventRecord.limit, limits:categories.map(() => null)};
 }
 
 const confirmed = row => active(row) && row.payment !== 'pending' && row.participating;
@@ -80,7 +107,7 @@ const stage = row => confirmed(row) ? 'Confirmed' : row.payment === 'pending' ? 
 function commitRecord(update) {
   const next = records.map(row => row === record ? update : row);
   try {
-    localStorage.setItem(key, JSON.stringify(next));
+    localStorage.setItem(recordKey(), JSON.stringify(next));
   } catch {
     return false;
   }
@@ -105,18 +132,125 @@ const panel = (title, content) => `<section class="panel"><h2>${title}</h2>${con
 const notice = (title, text, type = 'note') =>
   `<div class="notice ${type}"><strong>${title}</strong><p>${text}</p></div>`;
 
-function render(title, description, body, step = -1) {
-  const name = step >= 0 ? `${record.id} · ${record.name}` : date;
+function workspacePicker(label, selected, items, scope, subtitle) {
+  return `<details class="workspace-picker">
+    <summary><span class="picker-label">${label}</span><strong>${escape(selected.name)}</strong>
+      <span class="picker-description">${escape(subtitle(selected))}</span></summary>
+    <ul class="picker-options" aria-label="${label} options">${items.map(item =>
+      `<li><button type="button" class="picker-option" data-action="${scope}:${escape(item.id)}"
+        ${item === selected ? 'aria-current="true"' : ''}><strong>${escape(item.name)}</strong>
+        <span class="picker-description">${escape(subtitle(item))}</span></button></li>`).join('')}</ul>
+  </details>`;
+}
+
+function render(title, description, body, step = -1, currentPage = 'queue') {
+  const pages = [['dashboard', 'Overview'], ['queue', 'Review queue'],
+    ...(canAdminister() ? [['manage-capacity', 'Manage capacity'], ['roster', 'Confirmed roster']] : []),
+    ['events', 'Events'], ['staff', 'Staff'], ['guide', 'Guide']];
+  const navigation = `<aside class="workspace-sidebar">
+    <p class="workspace-label">Vendor workspace</p>
+    <nav class="workspace-nav" aria-label="Market workspace">${pages.map(([action, label], index) =>
+      `${index === 0 || action === 'events' ? `<p class="nav-section">${index === 0 ? 'Operations' : 'Workspace'}</p>` : ''}
+      ${button(label, action, 'quiet', currentPage === action ? 'aria-current="page"' : '')}`).join('')}</nav>
+  </aside>`;
+  const date = escape(eventRecord.name) + ' · ' + marketDate(eventRecord.day);
+  const name = step >= 0 ? `${record.id} · ${record.name} · ${date}` : date;
+  document.querySelector('.admin-name').textContent = employee.name;
+  document.querySelector('.admin-avatar').textContent = employee.name.charAt(0).toUpperCase();
   const steps = ['Application', 'Category', 'Decision', 'Confirmation'];
-  app.innerHTML = `<div class="page-heading">
+  app.innerHTML = `${navigation}<div class="workspace-content">
+  <div class="event-toolbar">${workspacePicker('Switch event', eventRecord, events, 'event', item => shortMarketDate(item.day))}</div>
+  <div class="page-heading${currentPage === 'dashboard' ? ' dashboard-heading' : ''}">
     <div class="heading-copy"><p class="eyebrow">${name}</p><h1 tabindex="-1">${title}</h1><p>${description}</p></div>
     ${step >= 0 ? button('← Review queue', 'queue', 'quiet') : ''}
   </div>
   ${step >= 0 ? `<nav aria-label="Review progress"><ol class="steps">${steps.map((label, i) =>
     `<li${i === step ? ' aria-current="step"' : ''} class="${i < step ? 'complete' : ''}"><span>${i < step ? '✓' : i + 1}</span>${label}</li>`).join('')}</ol></nav>` : ''}
-  ${body}`;
+  ${body}</div>`;
   app.querySelector('h1').focus({preventScroll: true});
   window.scrollTo(0, 0);
+}
+
+function dashboard() {
+  const {marketLimit, limits} = readCapacitySettings();
+  const {total, values} = counts();
+  const accepted = records.filter(active);
+  const pending = records.filter(row => row.status === 'Pending').length;
+  const awaitingPayment = accepted.filter(row => row.payment === 'pending').length;
+  const awaitingParticipation = accepted.filter(row => stage(row) === 'Awaiting participation').length;
+  const cedar = records.find(row => row.id === 'CC-104');
+  const onRoster = !!cedar && confirmed(cedar);
+  const reserved = !!cedar && active(cedar);
+  const settled = reserved && cedar.payment !== 'pending';
+  const needsFollowUp = reserved && (!onRoster || !cedar.notified);
+  const canContinue = needsFollowUp || onRoster ? canAdminister() : canOrganize();
+  const focusAction = !canContinue ? 'staff' : needsFollowUp ? 'follow-up:CC-104' : onRoster ? 'roster' : 'CC-104';
+  const focusLabel = !canContinue ? 'Switch staff profile' : needsFollowUp ? 'Open Cedar & Clay booking' : onRoster ? 'View confirmed roster' : 'Review Cedar & Clay';
+  const milestones = [
+    ['Review and reserve', reserved, 'Correct the category to Ceramics and accept the one-booth request.'],
+    ['Verify payment', settled, 'Record the demo e-transfer or an authorized exemption.'],
+    ['Confirm participation', reserved && cedar.participating, 'Record the vendor’s participation separately.'],
+    ['Check the roster', onRoster, 'Find the vendor, one booth, and electrical access requirement.'],
+  ];
+  const next = milestones.findIndex(([, done]) => !done);
+  const rosterCount = accepted.filter(confirmed).length;
+  const full = categories.filter((_, i) => limits[i] !== null && values[i] >= limits[i]);
+  render('Market overview', 'Track vendor decisions and booth availability for this market date.', `
+    <section class="dashboard-shortcuts" aria-label="Vendor status shortcuts">
+      ${[
+        ['Pending review', pending, 'filter:Pending'],
+        ['Awaiting payment', awaitingPayment, 'filter:Awaiting payment'],
+        ['Awaiting participation', awaitingParticipation, 'filter:Awaiting participation'],
+        ['Confirmed vendors', rosterCount, canAdminister() ? 'roster' : 'filter:Confirmed'],
+      ].map(([label, value, action]) => `<button class="dashboard-stat" type="button" data-action="${action}">
+        <span class="stat-label">${label}</span><strong>${value}</strong><span class="stat-arrow" aria-hidden="true">↗</span>
+      </button>`).join('')}
+    </section>
+    <div class="market-dashboard">
+      ${cedar ? `<section class="panel demo-journey" aria-labelledby="journey-title">
+        <div class="journey-title"><h2 id="journey-title">Cedar &amp; Clay walkthrough</h2>${badge(displayStatus(cedar))}</div>
+        <p class="booking-help">Follow application CC-104 from review to the confirmed roster.</p>
+        ${actions(button(focusLabel, focusAction, 'primary'))}
+        <ol class="journey-steps">${milestones.map(([label, done, hint], i) =>
+          `<li class="${done ? 'journey-done' : ''}"${i === next ? ' aria-current="step"' : ''}>
+            <span class="journey-number" aria-hidden="true">${done ? '✓' : i + 1}</span>
+            <div><strong>${label}</strong>${done ? '<span class="visually-hidden"> complete</span>' : ''}<p>${hint}</p></div>
+          </li>`).join('')}</ol>
+      </section>` : panel('Applications', `<p>No applications have been added for this event. Sample applications are separate for each event.</p>
+        ${canAdminister() ? actions(button('Load sample applications', 'load-sample', 'primary')) : ''}<p id="sample-error" class="error" role="alert"></p>`)}
+      <aside class="dashboard-side" aria-label="Market activity">
+        <section class="panel market-pulse">
+          <h2>Booth availability</h2>
+          <p class="pulse-count"><strong>${marketLimit - total}</strong> of ${marketLimit} available</p>
+          <progress aria-label="Overall booths reserved" value="${total}" max="${marketLimit}"></progress>
+          <p>${total} reserved${full.length ? ' · Full categories: ' + full.join(', ') : ''}</p>
+        </section>
+        ${cedar && eventRecord === originalEvent ? `<section class="panel market-tasks">
+          <h2>Try a capacity exception</h2>
+          <p class="booking-help">Review Rain City Candle Co. to see how a category cap affects acceptance while the market still has open booths.</p>
+          ${actions(button('Review Rain City Candle Co.', 'CC-107', 'secondary'))}
+        </section>` : ''}
+      </aside>
+    </div>`, -1, 'dashboard');
+}
+
+function guidePage() {
+  render('Guide', 'Follow the vendor workflow or try a capacity or save exception.', `
+    <div class="guide-layout">
+      ${panel('Review an application', `<ol class="guide-steps">
+        <li>Use <strong>Switch event</strong> to choose the market date, then open <strong>Review queue</strong>.</li>
+        <li>Open a pending application and check the vendor’s submission and booth request.</li>
+        <li>Confirm or change the suggested category. Select <strong>Simulate AI unavailable</strong> to try manual review.</li>
+        <li>Select <strong>Check capacity</strong>, choose an outcome, and select <strong>Save decision</strong>.</li>
+      </ol>${actions(button('Open review queue', 'queue', 'secondary'))}`)}
+      ${panel('Complete the booking', `<p>Open <strong>Manage booking</strong> for an accepted vendor. Record the applicant notification, verify payment or record an exemption, then confirm participation separately. Save the updates and check the <strong>Confirmed roster</strong>.</p>
+      <p class="result-count">Use <strong>Staff</strong> to switch profiles. The Market Organizer records decisions, and Administrative Staff handle booking updates and rosters.</p>`)}
+      ${panel('Try the sample scenarios', `<ul class="guide-steps">
+        <li>At the original Lonsdale Quay event, change <strong>Cedar &amp; Clay</strong> from Home Décor to Ceramics and accept its one-booth request.</li>
+        <li>For <strong>Rain City Candle Co.</strong>, keep Home Décor selected to see the category-cap warning in the original demo. Try increasing its cap in <strong>Manage capacity</strong>.</li>
+        <li>Select <strong>Simulate a failed save</strong> before saving a decision. Check that the prior decision and booth count are preserved, then retry.</li>
+      </ul><p class="result-count">Updates are saved in this browser. <strong>Reset demo</strong> restores the selected event’s starting data.</p>`)}
+    </div>`, -1, 'guide');
 }
 
 function queue(capacitySaved = false) {
@@ -126,21 +260,7 @@ function queue(capacitySaved = false) {
   const accepted = records.filter(active);
   const awaiting = accepted.filter(row => row.payment === 'pending').length;
   render('Review queue', 'Review applications and manage allocations for this market date.', `
-    <div class="queue-nav">${actions(button('View confirmed roster', 'roster', 'primary'), button('Manage capacity', 'manage-capacity'), button('How to use', 'guide'))}</div>
     ${capacitySaved ? '<p class="notice success" id="capacity-saved" tabindex="-1" role="status">Capacity limits saved. The dashboard reflects the new limits.</p>' : ''}
-    <details id="guide" class="panel help">
-      <summary>How to use this prototype</summary>
-      <div class="help-content">
-        <ol>
-          <li>Search or filter the queue and select <strong>Review</strong> on a pending application. For a decided application, open its booking or notification to review the decision again.</li>
-          <li>Check the vendor’s submission and booth request, then select <strong>Continue to category</strong>.</li>
-          <li>Confirm or change the simulated AI category. Use <strong>Simulate AI unavailable</strong> to try manual review.</li>
-          <li>Select <strong>Check capacity</strong>, choose a decision, and select <strong>Save decision</strong>. Return to the queue to see the updated status.</li>
-        </ol>
-        <p><strong>Try it:</strong> Change Cedar &amp; Clay from Home Décor to Ceramics to see how acceptance affects capacity. Review Rain City Candle Co. under Home Décor to see the full-category warning. In <strong>Manage capacity</strong>, set the Home Décor cap to 7, then recheck the application.</p>
-        <p>After accepting a vendor, select <strong>Manage booking</strong> to record the decision notice, payment and participation. Decisions are saved in this browser. Use <strong>Reset demo</strong> at the bottom of the page to start over.</p>
-      </div>
-    </details>
     <section class="metrics" aria-label="Market overview">
       <article><span>Applications</span><strong>${records.length}</strong><small>${pending} pending review</small></article>
       <article><span>Booths reserved</span><strong>${total}<small> / ${marketLimit}</small></strong><progress aria-label="Booths reserved" value="${total}" max="${marketLimit}"></progress></article>
@@ -153,7 +273,7 @@ function queue(capacitySaved = false) {
       <h2 id="queue-title">Vendor applications</h2>
       <div class="filters">
         <label>Search applications<input id="search" type="search" value="${escape(filters.query)}" placeholder="Vendor, application ID or category"></label>
-        <label>Status<select id="status-filter"><option value="">All statuses</option>${statuses.map(status =>
+        <label>Status<select id="status-filter"><option value="">All statuses</option>${queueStatuses.map(status =>
           `<option value="${status}"${filters.status === status ? ' selected' : ''}>${statusLabel(status)}</option>`).join('')}</select></label>
       </div>
       <p class="result-count" id="result-count" role="status"></p><div id="results"></div>
@@ -173,7 +293,7 @@ function queue(capacitySaved = false) {
         </li>`;
       }).join('')}</ul>
       <p class="result-count">Booth totals include preloaded reservations. Vendor status counts cover the tracked applications.</p>
-    </section></div>`);
+    </section></div>`, -1, 'queue');
   showResults();
   if (capacitySaved) app.querySelector('#capacity-saved').focus();
 }
@@ -181,6 +301,7 @@ function queue(capacitySaved = false) {
 function manageCapacity() {
   const {marketLimit, limits} = readCapacitySettings();
   const {total, values} = counts();
+  if (!canAdminister()) return restricted('Manage capacity', 'Administrative Staff');
   render('Manage capacity', 'Administrative Staff can update booth limits for this market date.', `
     <form id="capacity-settings" class="panel capacity-settings" novalidate>
       <div class="capacity-market-field">
@@ -200,7 +321,7 @@ function manageCapacity() {
       </div>
       <p id="capacity-settings-error" class="error" role="alert"></p>
       <div class="actions"><button type="submit" class="primary">Save capacity limits</button>${button('Cancel', 'queue', 'quiet')}</div>
-    </form>`);
+    </form>`, -1, 'manage-capacity');
 }
 
 function saveCapacitySettings(form) {
@@ -211,19 +332,19 @@ function saveCapacitySettings(form) {
   const limits = categoryFields.map(input => input.value === '' && !input.validity.badInput ? null : input.valueAsNumber);
   const error = app.querySelector('#capacity-settings-error');
   for (const field of [marketField, ...categoryFields]) field.removeAttribute('aria-invalid');
-  const invalidCategory = limits.findIndex((limit, i) => limit !== null && (!Number.isSafeInteger(limit) || limit < values[i]));
+  const invalidCategory = limits.findIndex((limit, i) => limit !== null && (!Number.isSafeInteger(limit) || limit < values[i] || limit > marketLimit));
   const invalidMarket = !Number.isSafeInteger(marketLimit) || marketLimit < Math.max(1, total);
   if (invalidMarket || invalidCategory >= 0) {
     const field = invalidMarket ? marketField : categoryFields[invalidCategory];
     error.textContent = invalidMarket
       ? `Enter an overall whole-number limit of at least ${Math.max(1, total)}.`
-      : `Enter a whole-number ${categories[invalidCategory]} cap of at least ${values[invalidCategory]}, or leave it blank for no category cap.`;
+      : `Enter a whole-number ${categories[invalidCategory]} cap between ${values[invalidCategory]} and the overall limit, or leave it blank for no category cap.`;
     field.setAttribute('aria-invalid', 'true');
     field.focus();
     return;
   }
   try {
-    localStorage.setItem(capacityKey, JSON.stringify({marketLimit, limits}));
+    localStorage.setItem(capacityKey(), JSON.stringify({marketLimit, limits}));
   } catch {
     error.textContent = 'Could not save capacity limits. The prior limits are unchanged. Select Save capacity limits to retry.';
     return;
@@ -233,7 +354,7 @@ function saveCapacitySettings(form) {
 
 function showResults() {
   const query = filters.query.trim().toLowerCase();
-  const matches = records.filter(row => (!filters.status || displayStatus(row) === filters.status) &&
+  const matches = records.filter(row => (!filters.status || displayStatus(row) === filters.status || (active(row) && stage(row) === filters.status)) &&
     [row.name, row.id, row.category, row.suggested, row.description].some(value => value.toLowerCase().includes(query)));
   app.querySelector('#result-count').textContent = `${matches.length} of ${records.length} applications`;
   app.querySelector('#results').innerHTML = matches.length ? `<ul class="applications">${matches.map(row => `
@@ -305,6 +426,7 @@ function capacity() {
 }
 
 function save() {
+  if (!canOrganize()) return restricted('Save decision', 'Market Organizer');
   const option = app.querySelector('input[name=decision]:checked');
   if (!option) {
     app.querySelector('#decision-error').textContent = 'Choose a decision before saving.';
@@ -319,9 +441,10 @@ function save() {
     return;
   }
   const keepBooking = active(record) && decision === 'Accepted';
-  const entry = {status: decision, category, actor: demoActor, at: new Date().toISOString()};
+  const entry = {status: decision, category, actor: employee.name, staffId: employee.id, at: new Date().toISOString()};
   const update = {...record, category, status: decision, release: '',
     notified: record.status === decision && !record.release && record.notified,
+    noticeAt: record.status === decision && !record.release ? record.noticeAt : null,
     decisions: [...record.decisions, entry],
     ...(keepBooking ? {} : {payment: 'pending', participating: false, evidence: null})};
   const simulateFailure = app.querySelector('#simulate-save-failure');
@@ -351,6 +474,7 @@ function rosterStatus(payment, participating) {
 }
 
 function followUpPage(saved = false) {
+  if (!canAdminister()) return restricted('Booking follow-up', 'Administrative Staff');
   const accepted = record.status === 'Accepted';
   render(record.name, `Application ${record.id} · ${accepted ? 'Manage booking' : 'Update notification'}`, `
     ${saved ? '<p id="booking-saved" class="notice success" role="status" tabindex="-1">Updates saved.</p>' : ''}
@@ -372,7 +496,7 @@ function followUpPage(saved = false) {
               <div data-payment="exempt">
                 <label>Exemption reason<input name="reason" maxlength="160" value="${escape(record.evidence?.reason || '')}"></label>
               </div>
-              <label><span id="payment-actor-label">Staff member</span><input name="payment-actor" maxlength="80" value="${escape(record.evidence?.actor || '')}"></label>
+              <label><span id="payment-actor-label">Staff member</span><input name="payment-actor" maxlength="80" value="${escape(employee === demoStaff ? record.evidence?.actor || '' : employee.name)}"${employee === demoStaff ? '' : ' readonly'}></label>
             </div>`)}
           ${panel('Participation', `<p class="booking-help">Record the vendor’s confirmation for this market date.</p>
             <label class="checkline"><input name="participating" type="checkbox"${record.participating ? ' checked' : ''}> Participation confirmed</label>
@@ -390,7 +514,7 @@ function followUpPage(saved = false) {
           ${badge(displayStatus(record))}
           <dl class="facts">
             ${record.decisions.length ? `<div><dt>Last decision</dt><dd>${escape(record.decisions.at(-1).actor)} · ${timeLabel(record.decisions.at(-1).at)}</dd></div>` : ''}
-            <div><dt>Decision notice</dt><dd>${record.notified ? 'Sent' : 'Due'}</dd></div>
+            <div><dt>Decision notice</dt><dd>${record.notified ? (record.noticeAt ? 'Sent · ' + timeLabel(record.noticeAt) : 'Sent') : 'Due'}</dd></div>
             ${accepted ? `<div><dt>Booth reservation</dt><dd>${record.release ? 'Released' : `${record.booths} ${plural(record.booths)} · ${record.category}`}</dd></div>
             <div><dt>Booth needs</dt><dd>${record.needs}</dd></div>` : ''}
           </dl>
@@ -412,10 +536,16 @@ function followUpPage(saved = false) {
 }
 
 function roster() {
+  if (!canAdminister()) return restricted('Confirmed roster', 'Administrative Staff');
   const rows = records.filter(confirmed);
-  render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div class="allocation">${row.booths} ${plural(row.booths)} reserved</div><div class="row-actions">${followUp(row)}</div></li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')));
+  render('Confirmed roster', 'Review vendors with verified or exempt payment and confirmed participation.', panel('Eligible vendors', rows.length ? `<ul class="applications">${rows.map(row => `<li><div class="vendor"><strong>${row.name}</strong><span>${row.category} · ${row.needs}</span></div><div class="allocation">${row.booths} ${plural(row.booths)} reserved</div><div class="row-actions">${followUp(row)}</div></li>`).join('')}</ul>` : '<p>No tracked applications meet the roster criteria yet.</p>') + actions(button('Back to review queue', 'queue')), -1, 'roster');
 }
 app.addEventListener('submit', event => {
+  if (event.target.id === 'event-form' || event.target.id === 'staff-add') {
+    event.preventDefault();
+    saveWorkspaceForm(event.target);
+    return;
+  }
   if (event.target.id === 'capacity-settings') {
     event.preventDefault();
     saveCapacitySettings(event.target);
@@ -425,7 +555,8 @@ app.addEventListener('submit', event => {
   event.preventDefault();
   const values = new FormData(event.target);
   const error = app.querySelector('#booking-error');
-  const update = {...record, notified: values.has('notified')};
+  const notified = values.has('notified');
+  const update = {...record, notified, noticeAt: notified ? record.noticeAt || new Date().toISOString() : null};
   if (active(record)) {
     update.release = values.get('release') || '';
     if (!update.release) {
@@ -433,7 +564,7 @@ app.addEventListener('submit', event => {
       update.participating = values.has('participating');
       update.evidence = null;
       if (update.payment !== 'pending') {
-        const actor = values.get('payment-actor').trim();
+        const actor = employee === demoStaff ? values.get('payment-actor').trim() : employee.name;
         const transaction = String(values.get('transaction') || '').trim();
         const reason = String(values.get('reason') || '').trim();
         const amount = Math.round(Number(values.get('amount')) * 100);
@@ -445,7 +576,7 @@ app.addEventListener('submit', event => {
           error.textContent = 'Enter the staff member and, for an exemption, the reason.';
           return;
         }
-        const evidence = update.payment === 'verified' ? {actor, transaction, amount} : {actor, reason};
+        const evidence = update.payment === 'verified' ? {actor, staffId:employee.id, transaction, amount} : {actor, staffId:employee.id, reason};
         const unchanged = record.payment === update.payment && Object.entries(evidence).every(([key, value]) => record.evidence?.[key] === value);
         update.evidence = unchanged ? record.evidence : {...evidence, at: new Date().toISOString()};
       }
@@ -493,6 +624,16 @@ app.addEventListener('change', event => {
 });
 app.addEventListener('click', event => {
   const action = event.target.closest('button')?.dataset.action;
+  if (action?.startsWith('event:')) {
+    const item = events.find(item => item.id === action.slice(6));
+    if (item) selectEvent(item);
+    return;
+  }
+  if (action?.startsWith('profile:')) {
+    employee = staff.find(item => item.id === action.slice(8)) || demoStaff;
+    staffPage();
+    return;
+  }
   const selected = records.find(row => row.id === action);
   if (selected) {
     record = selected;
@@ -503,11 +644,24 @@ app.addEventListener('click', event => {
   } else if (action?.startsWith('follow-up:')) {
     record = records.find(row => row.id === action.slice('follow-up:'.length));
     if (record && record.status !== 'Pending') followUpPage();
-  } else if (action === 'manage-capacity') manageCapacity();
+  } else if (action?.startsWith('filter:')) {
+    Object.assign(filters, {query: '', status: action.slice('filter:'.length)});
+    queue();
+  } else if (action === 'events') eventsPage();
+  else if (action === 'staff') staffPage();
+  else if (action === 'load-sample') {
+    if (!canAdminister() || eventRecord.sample) return;
+    const updated = {...eventRecord, sample:true};
+    const next = events.map(item => item === eventRecord ? updated : item);
+    if (saveList(eventsKey, next, 'sample-error')) {
+      events = next;
+      selectEvent(updated);
+    }
+  } else if (action === 'dashboard') dashboard();
+  else if (action === 'manage-capacity') manageCapacity();
   else if (action === 'roster') roster();
-  else if (action === 'guide') {
-    const guide = app.querySelector('#guide'); guide.open = true; guide.querySelector('summary').focus();
-  } else if (action === 'queue') queue();
+  else if (action === 'guide') guidePage();
+  else if (action === 'queue') queue();
   else if (action === 'clear') {
     filters.query = '';
     filters.status = '';
@@ -531,17 +685,113 @@ app.addEventListener('click', event => {
   } else if (action === 'save') save();
 });
 
+function restricted(title, role) {
+  render(title, 'Switch staff profiles to continue.', panel('Role required',
+    `<p>This action is available to ${role} in the proposed workflow.</p>${actions(button('Switch staff profile', 'staff', 'primary'))}`));
+}
+
+function selectEvent(item) {
+  eventRecord = item;
+  records = readRecords();
+  record = undefined;
+  Object.assign(filters, {query:'', status:''});
+  dashboard();
+}
+
+function eventsPage() {
+  render('Events', 'Choose a market date or add a new one.', `
+    <div class="split">
+      ${panel('Event dates', `<ul class="workspace-list">${events.map(item =>
+        `<li><strong>${escape(item.name)}</strong><span>${marketDate(item.day)}${item === eventRecord ? ' · Current event' : ''}</span></li>`).join('')}</ul>`)}
+      ${canAdminister() ? panel('Add an event', `<form id="event-form" class="workspace-form">
+        <label>Market name<input name="name" required maxlength="80" list="market-names"></label>
+        <datalist id="market-names">${[...new Set(events.map(item => item.name))].map(name => `<option value="${escape(name)}"></option>`).join('')}</datalist>
+        <label>Event date<input name="day" type="date" required></label>
+        <label>Overall booth limit<input name="limit" type="number" min="1" step="1" required></label>
+        <p id="event-error" class="error" role="alert"></p>
+        <button class="primary" type="submit">Add event</button>
+      </form>`) : ''}
+    </div>`, -1, 'events');
+}
+
+function staffPage() {
+  render('Staff', 'Switch demo profiles to review the responsibilities of each role.', `
+    <div class="split">
+      ${panel('Active profile', `${workspacePicker('Staff profile', employee, staff, 'profile', item => item.role)}
+        <p class="result-count">Profiles and event data are saved in this browser. Staff can switch roles for the classroom demo.</p>`)}
+      ${canAdminister() ? panel('Add a staff profile', `<form id="staff-add" class="workspace-form">
+        <label>Display name<input name="name" required maxlength="80"></label>
+        <label>Role<select name="role"><option>Market Organizer</option><option>Administrative Staff</option></select></label>
+        <p id="staff-error" class="error" role="alert"></p>
+        <button class="primary" type="submit">Add staff profile</button>
+      </form>`) : ''}
+    </div>`, -1, 'staff');
+}
+
+function saveList(storageKey, updated, errorId) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(updated.filter(item => item !== originalEvent && item !== demoStaff)));
+    return true;
+  } catch {
+    app.querySelector('#' + errorId).textContent = 'Could not save. Try again.';
+    return false;
+  }
+}
+
+function saveWorkspaceForm(form) {
+  const values = new FormData(form);
+  if (!canAdminister()) return;
+  const name = values.get('name').trim();
+  if (form.id === 'staff-add') {
+    if (!name) {
+      app.querySelector('#staff-error').textContent = 'Enter a display name.';
+      return;
+    }
+    const next = [...staff, {id:crypto.randomUUID(), name, role:values.get('role')}];
+    if (saveList(staffKey, next, 'staff-error')) {
+      staff = next;
+      staffPage();
+    }
+    return;
+  }
+  const day = values.get('day');
+  const limit = Number(values.get('limit'));
+  if (!name || !day || !Number.isSafeInteger(limit) || limit < 1) {
+    app.querySelector('#event-error').textContent = 'Enter a market name, date and positive booth limit.';
+    return;
+  }
+  const market = events.find(item => item.name.toLowerCase() === name.toLowerCase());
+  if (market && events.some(item => item.name === market.name && item.day === day)) {
+    app.querySelector('#event-error').textContent = 'This market already has an event on that date.';
+    return;
+  }
+  const item = {id:crypto.randomUUID(), name:market?.name || name, day, limit, sample:false};
+  const next = [...events, item];
+  if (saveList(eventsKey, next, 'event-error')) {
+    events = next;
+    selectEvent(item);
+  }
+}
+
+app.addEventListener('keydown', event => {
+  const picker = event.target.closest('.workspace-picker[open]');
+  if (event.key === 'Escape' && picker) {
+    picker.open = false;
+    picker.querySelector('summary').focus();
+  }
+});
+
 const resetDialog = document.querySelector('#reset-dialog');
 document.querySelector('#reset').addEventListener('click', () => resetDialog.showModal());
 document.querySelector('#confirm-reset').addEventListener('click', () => {
   records = fresh();
   Object.assign(filters, {query: '', status: ''});
   try {
-    localStorage.removeItem(key);
-    localStorage.removeItem(capacityKey);
+    localStorage.removeItem(recordKey());
+    localStorage.removeItem(capacityKey());
   } catch {}
   resetDialog.close();
-  queue();
+  dashboard();
 });
 
 // Client-side classroom sign-in. The demo credentials are public by design.
@@ -565,7 +815,7 @@ function setAdminView(active) {
   document.querySelector('#reset').hidden = !active;
   document.querySelector('#skip').href = active ? '#app' : '#sign-in';
   if (active) {
-    queue();
+    dashboard();
   } else {
     app.replaceChildren();
     Object.assign(filters, {query: '', status: ''});

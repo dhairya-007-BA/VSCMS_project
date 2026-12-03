@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#bcecff">
   <title>VSCMS · Vendor selection and capacity</title>
-  <link rel="stylesheet" href="styles.css?v=manage-capacity">
-  <script src="app.js?v=manage-capacity" defer></script>
+  <link rel="stylesheet" href="styles.css?v=sidebar-guide">
+  <script src="app.js?v=sidebar-guide" defer></script>
 </head>
 <body>
   <a class="skip" id="skip" href="#sign-in">Skip to content</a>
@@ -16,8 +16,8 @@
       <div class="header-actions">
         <span class="demo-label">Course demo</span>
         <div class="admin-menu" id="admin-menu" hidden>
-          <span class="admin-avatar" aria-hidden="true">A</span>
-          <span class="admin-name">Demo admin</span>
+          <span class="admin-avatar" aria-hidden="true">B</span>
+          <span class="admin-name">Bahar</span>
           <button class="secondary" id="sign-out" type="button">Sign out</button>
         </div>
       </div>
@@ -53,7 +53,7 @@
   <main id="app" tabindex="-1" hidden></main>
   <footer><span>BUS 362 · Prototype with fictional vendor and capacity data</span><button class="quiet" id="reset" hidden>Reset demo</button></footer>
   <dialog id="reset-dialog" aria-labelledby="reset-title">
-    <h2 id="reset-title">Reset demo data?</h2><p>This restores the original applications and capacity limits saved in this browser.</p>
+    <h2 id="reset-title">Reset this event’s demo data?</h2><p>This restores the selected event’s starting applications and booth limits.</p>
     <div class="actions"><form method="dialog"><button class="secondary" autofocus>Cancel</button></form><button class="primary" id="confirm-reset">Reset demo</button></div>
   </dialog>
 </body>
