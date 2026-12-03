@@ -147,21 +147,28 @@ function render(title, description, body, step = -1, currentPage = 'queue') {
   const pages = [['dashboard', 'Overview'], ['queue', 'Review queue'],
     ...(canAdminister() ? [['manage-capacity', 'Manage capacity'], ['roster', 'Confirmed roster']] : []),
     ['events', 'Events'], ['staff', 'Staff'], ['guide', 'Guide']];
+  const links = pages.map(([action, label], index) =>
+    `${index === 0 || action === 'events' ? `<p class="nav-section">${index === 0 ? 'Operations' : 'Workspace'}</p>` : ''}
+    ${button(label, action, 'quiet', currentPage === action ? 'aria-current="page"' : '')}`).join('');
   const navigation = `<aside class="workspace-sidebar">
     <p class="workspace-label">Vendor workspace</p>
-    <nav class="workspace-nav" aria-label="Market workspace">${pages.map(([action, label], index) =>
-      `${index === 0 || action === 'events' ? `<p class="nav-section">${index === 0 ? 'Operations' : 'Workspace'}</p>` : ''}
-      ${button(label, action, 'quiet', currentPage === action ? 'aria-current="page"' : '')}`).join('')}</nav>
-  </aside>`;
-  const date = escape(eventRecord.name) + ' · ' + marketDate(eventRecord.day);
-  const name = step >= 0 ? `${record.id} · ${record.name} · ${date}` : date;
+    <nav class="workspace-nav" aria-label="Market workspace">${links}</nav>
+  </aside>
+  <details class="mobile-workspace">
+    <summary>Menu <span>${pages.find(([action]) => action === currentPage)?.[1] || title}</span></summary>
+    <nav class="workspace-nav" aria-label="Market workspace">${links}</nav>
+  </details>`;
+  const name = step >= 0 ? `${record.id} · ${record.name}` : '';
   document.querySelector('.admin-name').textContent = employee.name;
   document.querySelector('.admin-avatar').textContent = employee.name.charAt(0).toUpperCase();
   const steps = ['Application', 'Category', 'Decision', 'Confirmation'];
   app.innerHTML = `${navigation}<div class="workspace-content">
-  <div class="event-toolbar">${workspacePicker('Switch event', eventRecord, events, 'event', item => shortMarketDate(item.day))}</div>
+  <div class="workspace-topline">
+    <p class="workspace-event"><strong>${escape(eventRecord.name)}</strong><span>${marketDate(eventRecord.day)}</span></p>
+    <div class="event-toolbar">${workspacePicker('Switch event', eventRecord, events, 'event', item => shortMarketDate(item.day))}</div>
+  </div>
   <div class="page-heading${currentPage === 'dashboard' ? ' dashboard-heading' : ''}">
-    <div class="heading-copy"><p class="eyebrow">${name}</p><h1 tabindex="-1">${title}</h1><p>${description}</p></div>
+    <div class="heading-copy">${name ? `<p class="eyebrow">${name}</p>` : ''}<h1 tabindex="-1">${title}</h1><p>${description}</p></div>
     ${step >= 0 ? button('← Review queue', 'queue', 'quiet') : ''}
   </div>
   ${step >= 0 ? `<nav aria-label="Review progress"><ol class="steps">${steps.map((label, i) =>
@@ -185,7 +192,7 @@ function dashboard() {
   const needsFollowUp = reserved && (!onRoster || !cedar.notified);
   const canContinue = needsFollowUp || onRoster ? canAdminister() : canOrganize();
   const focusAction = !canContinue ? 'staff' : needsFollowUp ? 'follow-up:CC-104' : onRoster ? 'roster' : 'CC-104';
-  const focusLabel = !canContinue ? 'Switch staff profile' : needsFollowUp ? 'Open Cedar & Clay booking' : onRoster ? 'View confirmed roster' : 'Review Cedar & Clay';
+  const focusLabel = !canContinue ? 'Switch staff profile' : needsFollowUp ? (settled ? 'Complete Cedar & Clay booking' : 'Record Cedar & Clay payment') : onRoster ? 'View confirmed roster' : 'Review Cedar & Clay';
   const milestones = [
     ['Review and reserve', reserved, 'Correct the category to Ceramics and accept the one-booth request.'],
     ['Verify payment', settled, 'Record the demo e-transfer or an authorized exemption.'],
@@ -773,8 +780,14 @@ function saveWorkspaceForm(form) {
   }
 }
 
+document.addEventListener('click', event => {
+  for (const picker of app.querySelectorAll('.workspace-picker[open]')) {
+    if (!picker.contains(event.target)) picker.open = false;
+  }
+});
+
 app.addEventListener('keydown', event => {
-  const picker = event.target.closest('.workspace-picker[open]');
+  const picker = event.target.closest('.workspace-picker[open], .mobile-workspace[open]');
   if (event.key === 'Escape' && picker) {
     picker.open = false;
     picker.querySelector('summary').focus();

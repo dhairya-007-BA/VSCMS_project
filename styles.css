@@ -579,3 +579,57 @@ body > main:not([hidden]) { flex: 1 0 auto; }
 @media (min-width: 901px) {
   #app:not([hidden]) { grid-template-columns: clamp(220px, 16vw, 300px) minmax(0, 1fr); }
 }
+
+/* A full-height navigation rail and a bounded reading area. */
+#app:not([hidden]) {
+  width: 100%;
+  grid-template-columns: clamp(13.5rem, 15vw, 17rem) minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+  padding: 0;
+}
+#app .workspace-sidebar {
+  position: static;
+  border-radius: 0;
+  padding: 24px 15px;
+  background: #2e2147;
+}
+.workspace-content {
+  width: min(100%, 82rem);
+  margin-inline: auto;
+  padding: clamp(18px, 2.5vw, 36px);
+}
+.mobile-workspace { display: none; }
+.workspace-topline {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.workspace-event { display: grid; gap: 2px; line-height: 1.35; }
+.workspace-event strong { font-size: 1rem; }
+.workspace-event span { color: var(--muted); font-size: .86rem; }
+.workspace-topline .event-toolbar { margin: 0; }
+.workspace-topline .event-toolbar summary .picker-description,
+.workspace-topline .event-toolbar summary strong { display: none; }
+.workspace-topline .event-toolbar summary .picker-label { border: 0; padding: 0; font-size: .88rem; color: var(--purple); }
+.workspace-content .page-heading { padding: clamp(18px, 2.7vw, 34px); }
+.workspace-content .dashboard-heading { background: linear-gradient(110deg, #eee5fb, #f7eff7 72%, #fff5e2); }
+.dashboard-stat { min-height: 104px; }
+.market-dashboard p { max-width: 64ch; }
+@media (max-width: 900px) {
+  #app:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+  #app .workspace-sidebar { display: none; }
+  .mobile-workspace { display: block; background: #2e2147; color: white; }
+  .mobile-workspace summary { cursor: pointer; padding: 13px 20px; font-weight: 750; }
+  .mobile-workspace summary span { margin-left: 8px; color: #e7d9fb; font-weight: 500; }
+  .mobile-workspace .workspace-nav { margin: 0 14px 12px; }
+  .mobile-workspace .nav-section { display: none; }
+  .mobile-workspace [aria-current="page"] { background: #ede2ff; }
+  .mobile-workspace summary:focus-visible { outline-offset: -4px; outline-color: #d9c4fc; }
+}
+@media (max-width: 600px) {
+  .workspace-topline .event-toolbar .picker-options { left: 0; right: auto; width: min(310px, calc(100vw - 36px)); }
+}
