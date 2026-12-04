@@ -11,6 +11,13 @@ const demoStaff = {id:'demo', name:'Bahar', role:'Administrator'};
 const demoEmployee = {id:'demo-morgan', name:'Morgan Demo', role:'Administrative Staff'};
 const eventsKey = 'vscms-market-dates';
 const staffKey = 'vscms-staff-profiles';
+// Classroom demo accounts select local workspaces on this device.
+const demoAccounts = new Map([
+  ['admin', 'admin123'],
+  ['admin2', 'admin234']
+]);
+let account = null;
+const workspaceKey = key => account === 'admin2' ? 'vscms-presenter:' + key : key;
 const marketDate = day => new Intl.DateTimeFormat('en-CA', {
   weekday:'long', year:'numeric', month:'long', day:'numeric', timeZone:'UTC'
 }).format(new Date(day + 'T12:00:00Z'));
@@ -20,25 +27,15 @@ const shortMarketDate = day => new Intl.DateTimeFormat('en-CA', {
 
 function readList(storageKey) {
   try {
-    const values = JSON.parse(localStorage.getItem(storageKey));
+    const values = JSON.parse(localStorage.getItem(workspaceKey(storageKey)));
     if (!Array.isArray(values)) return [];
     const builtinId = storageKey === eventsKey ? originalEvent.id : demoStaff.id;
     return [...new Map(values.filter(item => item?.id && item.id !== builtinId)
       .map(item => [item.id, item])).values()];
   } catch { return []; }
 }
-const savedEvents = readList(eventsKey);
-const savedStaff = readList(staffKey);
-let events = [originalEvent, ...savedEvents];
-let staff = [demoStaff, ...savedStaff];
-if (!savedEvents.some(item => item.id === winterEvent.id ||
-    (item.name.toLowerCase() === winterEvent.name.toLowerCase() && item.day === winterEvent.day))) {
-  events.splice(1, 0, winterEvent);
-}
-if (!savedStaff.some(item => item.id === demoEmployee.id ||
-    (item.name.toLowerCase() === demoEmployee.name.toLowerCase() && item.role === demoEmployee.role))) {
-  staff.splice(1, 0, demoEmployee);
-}
+let events = [];
+let staff = [];
 let eventRecord = originalEvent;
 let employee = demoStaff;
 const canOrganize = () => employee === demoStaff || employee.role === 'Market Organizer';
@@ -51,8 +48,8 @@ const seed = [
   ['CC-108', 'Juniper Stitch Studio', 'Reworked jackets and embroidered tote bags.', 2, 'Two adjacent booths requested', 'Apparel', '', 'Pending'],
   ['CC-109', 'Saltwater Silver', 'Handmade sterling silver jewellery.', 1, 'Lockable display case', 'Jewellery', 'Jewellery', 'Accepted']
 ];
-const recordKey = () => eventRecord === originalEvent ? 'vscms-prototype-v1' : 'vscms-bookings:' + eventRecord.id;
-const capacityKey = () => eventRecord === originalEvent ? 'vscms-capacity-2026-12-12' : 'vscms-capacity:' + eventRecord.id;
+const recordKey = () => workspaceKey(eventRecord === originalEvent ? 'vscms-prototype-v1' : 'vscms-bookings:' + eventRecord.id);
+const capacityKey = () => workspaceKey(eventRecord === originalEvent ? 'vscms-capacity-2026-12-12' : 'vscms-capacity:' + eventRecord.id);
 const fresh = () => (eventRecord.sample ? seed : []).map(([id, name, description, booths, needs, suggested, category, status]) =>
   ({id, name, description, booths, needs, suggested, category, status, payment: 'pending', participating: false, notified: false, release: '', decisions: [], evidence: null}));
 function readRecords() {
@@ -79,7 +76,7 @@ function readRecords() {
   } catch {}
   return fresh();
 }
-let records = readRecords();
+let records = [];
 let record;
 let category = '';
 let decision = '';
@@ -749,7 +746,7 @@ function staffPage() {
 
 function saveList(storageKey, updated, errorId) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(updated.filter(item => ![originalEvent, winterEvent, demoStaff, demoEmployee].includes(item))));
+    localStorage.setItem(workspaceKey(storageKey), JSON.stringify(updated.filter(item => ![originalEvent, winterEvent, demoStaff, demoEmployee].includes(item))));
     return true;
   } catch {
     app.querySelector('#' + errorId).textContent = 'Could not save. Try again.';
@@ -833,18 +830,38 @@ function setPasswordVisible(visible) {
   togglePassword.textContent = visible ? 'Hide password' : 'Show password';
 }
 
-function setAdminView(active) {
+function setAdminView(nextAccount) {
+  account = nextAccount;
+  const active = account !== null;
   signIn.hidden = active;
   app.hidden = !active;
   document.querySelector('#admin-menu').hidden = !active;
   document.querySelector('#reset').hidden = !active;
   document.querySelector('#skip').href = active ? '#app' : '#sign-in';
+  Object.assign(filters, {query: '', status: ''});
+  record = undefined;
+  category = '';
+  decision = '';
+  manual = false;
   if (active) {
+    const savedEvents = readList(eventsKey);
+    const savedStaff = readList(staffKey);
+    events = [originalEvent, ...savedEvents];
+    staff = [demoStaff, ...savedStaff];
+    if (!savedEvents.some(item => item.id === winterEvent.id ||
+        (item.name.toLowerCase() === winterEvent.name.toLowerCase() && item.day === winterEvent.day))) {
+      events.splice(1, 0, winterEvent);
+    }
+    if (!savedStaff.some(item => item.id === demoEmployee.id ||
+        (item.name.toLowerCase() === demoEmployee.name.toLowerCase() && item.role === demoEmployee.role))) {
+      staff.splice(1, 0, demoEmployee);
+    }
+    eventRecord = originalEvent;
+    employee = demoStaff;
+    records = readRecords();
     dashboard();
   } else {
     app.replaceChildren();
-    Object.assign(filters, {query: '', status: ''});
-    record = undefined;
     signInForm.reset();
     setPasswordVisible(false);
     signInError.textContent = '';
@@ -861,24 +878,27 @@ signInForm.addEventListener('input', () => {
 });
 signInForm.addEventListener('submit', event => {
   event.preventDefault();
-  if (username.value.trim().toLowerCase() !== 'admin' || password.value !== 'admin123') {
+  const enteredAccount = username.value.trim().toLowerCase();
+  if (demoAccounts.get(enteredAccount) !== password.value) {
     signInError.textContent = 'The demo username or password is incorrect. Check the credentials in the project report.';
     password.setAttribute('aria-invalid', 'true');
     password.setAttribute('aria-describedby', 'sign-in-error');
     password.focus();
     return;
   }
-  try { sessionStorage.setItem(sessionKey, 'active'); } catch {}
+  try { sessionStorage.setItem(sessionKey, enteredAccount); } catch {}
   signInForm.reset();
   setPasswordVisible(false);
-  setAdminView(true);
+  setAdminView(enteredAccount);
 });
 document.querySelector('#sign-out').addEventListener('click', () => {
   try { sessionStorage.removeItem(sessionKey); } catch {}
-  setAdminView(false);
+  setAdminView(null);
   username.focus();
 });
 
-let resumeAdmin = false;
-try { resumeAdmin = sessionStorage.getItem(sessionKey) === 'active'; } catch {}
-setAdminView(resumeAdmin);
+let savedAccount = null;
+try { savedAccount = sessionStorage.getItem(sessionKey); } catch {}
+// Keep existing classroom sessions working after the update.
+if (savedAccount === 'active') savedAccount = 'admin';
+setAdminView(demoAccounts.has(savedAccount) ? savedAccount : null);
